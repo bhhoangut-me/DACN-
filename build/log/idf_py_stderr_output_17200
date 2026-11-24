@@ -1,0 +1,51 @@
+Submodule 'components/bt/controller/lib_esp32c2/esp32c2-bt-lib' (https://github.com/espressif/esp32c2-bt-lib.git) registered for path 'components/bt/controller/lib_esp32c2/esp32c2-bt-lib'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/bt/controller/lib_esp32c2/esp32c2-bt-lib'...
+Submodule 'components/bt/controller/lib_esp32c3_family' (https://github.com/espressif/esp32c3-bt-lib.git) registered for path 'components/bt/controller/lib_esp32c3_family'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/bt/controller/lib_esp32c3_family'...
+Submodule 'components/bt/controller/lib_esp32c5/esp32c5-bt-lib' (https://github.com/espressif/esp32c5-bt-lib.git) registered for path 'components/bt/controller/lib_esp32c5/esp32c5-bt-lib'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/bt/controller/lib_esp32c5/esp32c5-bt-lib'...
+Submodule 'components/bt/controller/lib_esp32c6/esp32c6-bt-lib' (https://github.com/espressif/esp32c6-bt-lib.git) registered for path 'components/bt/controller/lib_esp32c6/esp32c6-bt-lib'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/bt/controller/lib_esp32c6/esp32c6-bt-lib'...
+Submodule 'components/bt/controller/lib_esp32h2/esp32h2-bt-lib' (https://github.com/espressif/esp32h2-bt-lib.git) registered for path 'components/bt/controller/lib_esp32h2/esp32h2-bt-lib'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/bt/controller/lib_esp32h2/esp32h2-bt-lib'...
+Submodule 'components/bt/esp_ble_mesh/lib/lib' (https://github.com/espressif/esp-ble-mesh-lib.git) registered for path 'components/bt/esp_ble_mesh/lib/lib'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/bt/esp_ble_mesh/lib/lib'...
+Submodule 'components/bt/host/nimble/nimble' (https://github.com/espressif/esp-nimble.git) registered for path 'components/bt/host/nimble/nimble'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/bt/host/nimble/nimble'...
+Submodule 'components/cmock/CMock' (https://github.com/ThrowTheSwitch/CMock.git) registered for path 'components/cmock/CMock'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/cmock/CMock'...
+Submodule 'vendor/c_exception' (https://github.com/throwtheswitch/cexception.git) registered for path 'components/cmock/CMock/vendor/c_exception'
+Submodule 'vendor/unity' (https://github.com/throwtheswitch/unity.git) registered for path 'components/cmock/CMock/vendor/unity'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/cmock/CMock/vendor/c_exception'...
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/cmock/CMock/vendor/unity'...
+Submodule 'components/esp_coex/lib' (https://github.com/espressif/esp-coex-lib.git) registered for path 'components/esp_coex/lib'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/esp_coex/lib'...
+Submodule 'components/esp_phy/lib' (https://github.com/espressif/esp-phy-lib.git) registered for path 'components/esp_phy/lib'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/esp_phy/lib'...
+Submodule 'components/esp_wifi/lib' (https://github.com/espressif/esp32-wifi-lib.git) registered for path 'components/esp_wifi/lib'
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/esp_wifi/lib'...
+error: RPC failed; curl 56 schannel: server closed abruptly (missing close_notify)
+error: 74 bytes of body are still expected
+fetch-pack: unexpected disconnect while reading sideband packet
+fatal: early EOF
+fatal: fetch-pack: invalid index-pack output
+fatal: clone of 'https://github.com/espressif/esp32-wifi-lib.git' into submodule path 'C:/esp/v5.4.4/esp-idf/components/esp_wifi/lib' failed
+Failed to clone 'components/esp_wifi/lib'. Retry scheduled
+Cloning into 'C:/esp/v5.4.4/esp-idf/components/esp_wifi/lib'...
+error: RPC failed; curl 56 Recv failure: Connection was reset
+error: 1845 bytes of body are still expected
+fetch-pack: unexpected disconnect while reading sideband packet
+fatal: early EOF
+fatal: fetch-pack: invalid index-pack output
+fatal: clone of 'https://github.com/espressif/esp32-wifi-lib.git' into submodule path 'C:/esp/v5.4.4/esp-idf/components/esp_wifi/lib' failed
+Failed to clone 'components/esp_wifi/lib' a second time, aborting
+CMake Error at C:/esp/v5.4.4/esp-idf/tools/cmake/git_submodules.cmake:48 (message):
+  Git submodule init failed for components/esp_wifi/lib
+Call Stack (most recent call first):
+  C:/esp/v5.4.4/esp-idf/tools/cmake/build.cmake:109 (git_submodule_check)
+  C:/esp/v5.4.4/esp-idf/tools/cmake/build.cmake:284 (__build_get_idf_git_revision)
+  C:/esp/v5.4.4/esp-idf/tools/cmake/idf.cmake:55 (__build_init)
+  C:/esp/v5.4.4/esp-idf/tools/cmake/project.cmake:29 (include)
+  CMakeLists.txt:3 (include)
+
+
