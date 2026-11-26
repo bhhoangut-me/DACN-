@@ -24,9 +24,9 @@ static void control_task_loop(void *arg)
     int64_t last_control_us = esp_timer_get_time();
 
     while (1) {
-        // Khi đang nạp firmware OTA hoặc đang giữ phanh dừng xe, nhường CPU sạch sẽ và đồng bộ lại mốc thời gian
-        if (isOtaInProgress || isBraking) {
-            vTaskDelay(pdMS_TO_TICKS(20));
+        // Khi đang nạp firmware OTA, tạm nhường CPU trên Core 1 để ghi Flash mượt và không bị xung đột
+        if (isOtaInProgress) {
+            vTaskDelay(pdMS_TO_TICKS(50));
             last_wake_time  = xTaskGetTickCount();
             last_control_us = esp_timer_get_time();
             continue;
@@ -39,44 +39,41 @@ static void control_task_loop(void *arg)
         }
         last_control_us = now_us;
 
-        bool should_stop   = false;
-        bool instant_brake = false;
-
-        // Khóa đồng bộ vùng tính toán (~0.4ms) để chống Race Condition với lệnh START/STOP/SET từ Core 0
-        state_task_lock();
-
         // 1. Đọc xung Encoder (x4, đếm lên) và tính tốc độ thực tế của xe (m/s) & Motor RPM
         long total_pulses = jgb37_encoder_update(dt);
 
-        // 2. Chỉ duy nhất Core 1 đọc 8 mắt cảm biến TCRT5000 qua HEF4051B (không bao giờ xung đột ADC)
+        // 2. Đọc 8 mắt cảm biến TCRT5000 & tính sai số (chỉ xuất lệnh Auto khi không ở chế độ Manual)
         tctr5000_read_all();
 
-        bool running_now = isRunning && !isBraking;
-        lyapunov_update_controller(dt, total_pulses, running_now, selectLeftBranch,
-                                   &should_stop, &instant_brake);
+        if (isManualMode) {
+            // Chế độ MANUAL: chỉ cập nhật preview e2/e3 để theo dõi cảm biến, không ghi đè Motor/Servo
+            bool dummy_stop = false;
+            bool dummy_brake = false;
+            lyapunov_update_controller(dt, total_pulses, false, selectLeftBranch,
+                                       &dummy_stop, &dummy_brake);
+        } else {
+            bool should_stop   = false;
+            bool instant_brake = false;
+            lyapunov_update_controller(dt, total_pulses, isRunning, selectLeftBranch,
+                                       &should_stop, &instant_brake);
 
-        // 3. Ghi mẫu dữ liệu (kèm cột Dist_mm ở cuối) vào RAM mỗi 10ms (100Hz) nếu xe vẫn đang chạy
-        if (running_now && !should_stop) {
-            uint32_t now_ms     = (uint32_t)(now_us / 1000ULL);
-            uint32_t elapsed_ms = now_ms - runStartMs;
-            robot_config_record_sample(elapsed_ms,
-                                       (uint32_t)total_pulses,
-                                       actualSpeedMS,
-                                       lineAdc,
-                                       currentServoDeg,
-                                       e2_mm,
-                                       e3_rad,
-                                       currentDistMm);
-        }
+            if (should_stop && isRunning) {
+                state_task_stop_robot(instant_brake);
+            }
 
-        state_task_unlock();
-
-        // Thực hiện quy trình phanh dừng bên ngoài vùng khóa và đồng bộ lại bộ đếm nhịp 10ms
-        if (should_stop && running_now) {
-            state_task_stop_robot(instant_brake);
-            last_wake_time  = xTaskGetTickCount();
-            last_control_us = esp_timer_get_time();
-            continue;
+            // 3. Ghi mẫu dữ liệu (kèm cột Dist_mm ở cuối) vào RAM mỗi 10ms (100Hz)
+            if (isRunning) {
+                uint32_t now_ms     = (uint32_t)(now_us / 1000ULL);
+                uint32_t elapsed_ms = now_ms - runStartMs;
+                robot_config_record_sample(elapsed_ms,
+                                           (uint32_t)total_pulses,
+                                           actualSpeedMS,
+                                           lineAdc,
+                                           currentServoDeg,
+                                           e2_mm,
+                                           e3_rad,
+                                           currentDistMm);
+            }
         }
 
         vTaskDelayUntil(&last_wake_time, period_ticks);

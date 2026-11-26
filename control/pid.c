@@ -6,7 +6,6 @@
 #include "state_task.h"
 
 #include <math.h>
-#include "esp_timer.h"
 
 float cmdSpeedMS          = 0.0f;
 float activeTargetSpeedMS = 0.0f;
@@ -18,6 +17,23 @@ static inline float clamp_f(float val, float min_v, float max_v)
     if (val < min_v) return min_v;
     if (val > max_v) return max_v;
     return val;
+}
+
+/**
+ * @brief Tính hệ số ổn định [0.0 .. 1.0] theo sai số lệch ngang |e2| để kiểm soát tăng tốc trong cua:
+ *        - |e2| <= 3.5 mm -> 1.0 (bám tâm rất tốt, cho phép tăng tốc dần thoát cua)
+ *        - 3.5 < |e2| < 8.5 mm -> giảm tuyến tính về 0.0
+ *        - |e2| >= 8.5 mm -> 0.0 (tự động ghìm về tốc độ vào cua để chống văng khỏi line)
+ */
+static float compute_curve_stability(float abs_e2)
+{
+    if (abs_e2 <= 3.5f) {
+        return 1.0f;
+    }
+    if (abs_e2 >= 8.5f) {
+        return 0.0f;
+    }
+    return (8.5f - abs_e2) / 5.0f;
 }
 
 void pid_init(void)
@@ -44,29 +60,60 @@ void pid_reset_for_start(void)
 
 void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
 {
-    // Chỉ thêm khóa an toàn đa luồng isBraking, giữ nguyên 100% toán học đã tune trên sa bàn của bản .ino
-    if (!isRunning || isBraking) {
+    if (!isRunning) {
         return;
     }
 
-    // 1. Chọn vận tốc mục tiêu (m/s) theo từng phân đoạn sa bàn:
+    // 1. Chọn vận tốc mục tiêu (m/s) theo từng phân đoạn sa bàn (nguyên lý Slow in, Fast out):
     if (enc_pulses >= ENC_FINAL_SLOWDOWN) {
+        // Đoạn 5: Sau 26300 xung -> Giảm tốc về tốc độ chậm chờ bắt điểm kết thúc line (+-5mm)
         activeTargetSpeedMS = endSlowSpeedMS;
     } else if (trackStage == 2) {
-        activeTargetSpeedMS = r500SpeedMS;
+        // Đoạn 2: Cua phải R500
+        if (enc_pulses < ENC_R500_ACCEL_START) {
+            // Pha 1 (9000..11200): Giữ tốc độ vào cua thấp để bánh lái trước bám chắc
+            activeTargetSpeedMS = r500SpeedMS;
+        } else {
+            // Pha 2 (11200..16700): Đã ôm ổn định cung tròn -> Tăng tốc dần theo tiến độ & độ ổn định |e2|
+            float progress  = (float)(enc_pulses - ENC_R500_ACCEL_START)
+                            / (float)(ENC_R500_EXIT - ENC_R500_ACCEL_START);
+            progress        = clamp_f(progress, 0.0f, 1.0f);
+            float stability = compute_curve_stability(abs_e2);
+            float v_exit    = fmaxf(r500ExitSpeedMS, r500SpeedMS);
+            activeTargetSpeedMS = r500SpeedMS + (v_exit - r500SpeedMS) * progress * stability;
+        }
     } else if (trackStage == 3) {
-        activeTargetSpeedMS = forkMaskActive ? fminf(r800SpeedMS, 0.84f) : r800SpeedMS;
+        // Đoạn 3: Ngã 3 & Cua chữ S R800
+        if (forkMaskActive) {
+            // Đang trong vùng che mắt chuyển nhánh Ngã 3 -> Giữ tốc độ an toàn
+            activeTargetSpeedMS = fminf(r800SpeedMS, 0.84f);
+        } else if (enc_pulses >= ENC_R800_ACCEL_START) {
+            // Nửa sau chữ S R800 (20500..22800): Tăng tốc dần thoát cua lao ra đường thẳng cuối
+            float progress  = (float)(enc_pulses - ENC_R800_ACCEL_START)
+                            / (float)(ENC_R800_END - ENC_R800_ACCEL_START);
+            progress        = clamp_f(progress, 0.0f, 1.0f);
+            float stability = compute_curve_stability(abs_e2);
+            float v_exit    = fmaxf(r800ExitSpeedMS, r800SpeedMS);
+            activeTargetSpeedMS = r800SpeedMS + (v_exit - r800SpeedMS) * progress * stability;
+        } else {
+            activeTargetSpeedMS = r800SpeedMS;
+        }
     } else {
+        // Đoạn 1 (Thẳng đầu) & Đoạn 4 (Thẳng cuối): Chạy tốc độ đường thẳng
         activeTargetSpeedMS = targetSpeedMS;
     }
 
-    // 2. Tạo quỹ đạo tăng tốc mượt (Smooth Ramp) chống giật lúc khởi hành và chuyển đoạn:
+    // 2. Tạo quỹ đạo tăng tốc mượt (Smooth Ramp):
+    //    - Trong cua dùng gia tốc êm CURVE_ACCEL_RAMP_MS2 (0.75 m/s^2) để giữ tải N2 bánh lái trước
+    //    - Trên đường thẳng dùng gia tốc mạnh ACCEL_RAMP_MS2 (2.0 m/s^2)
+    float accel_ramp = (trackStage == 2 || trackStage == 3) ? CURVE_ACCEL_RAMP_MS2 : ACCEL_RAMP_MS2;
     if (cmdSpeedMS < activeTargetSpeedMS) {
-        cmdSpeedMS += ACCEL_RAMP_MS2 * dt; // Tăng tốc mượt với gia tốc 2.0 m/s^2
+        cmdSpeedMS += accel_ramp * dt;
         if (cmdSpeedMS > activeTargetSpeedMS) {
             cmdSpeedMS = activeTargetSpeedMS;
         }
     } else {
+        // Khi cần giảm tốc (vào cua, lệch |e2| lớn hoặc giảm tốc cuối bài) -> Hạ ngay lập tức
         cmdSpeedMS = activeTargetSpeedMS;
     }
 
@@ -83,7 +130,7 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
     float pwm_p   = KP_MOTOR_DEFAULT * err_rpm;
 
     motorIntegral += KI_MOTOR_DEFAULT * err_rpm * dt;
-    motorIntegral  = clamp_f(motorIntegral, -45.0f, 45.0f); // Giữ nguyên giới hạn từ bản .ino
+    motorIntegral  = clamp_f(motorIntegral, -45.0f, 45.0f); // Chống bão hòa tích phân (Anti-windup)
 
     int pwm_out = (int)roundf(pwm_ff + pwm_p + motorIntegral);
 
@@ -93,24 +140,14 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
 
     if (entering_r500_fast) {
         motorIntegral = 0.0f;
-        pwm_out       = 20;
+        pwm_out       = 20; // Nhả trớn nhanh về r500SpeedMS ngay cửa cua R500
     } else if (entering_final_fast) {
         motorIntegral = 0.0f;
-        pwm_out       = 10;
+        pwm_out       = 10; // Nhả trớn nhanh về endSlowSpeedMS ngay mốc giảm tốc cuối
     }
 
-    // 7. Giới hạn trần PWM mềm trong 250ms đầu tiên từ lúc START (giữ nguyên 70..115 như bản .ino):
-    uint32_t now_ms     = (uint32_t)(esp_timer_get_time() / 1000ULL);
-    uint32_t elapsed_ms = now_ms - runStartMs;
-    if (elapsed_ms < 250U) {
-        int startup_max_pwm = 70 + (int)(45.0f * ((float)elapsed_ms / 250.0f));
-        if (pwm_out > startup_max_pwm) {
-            pwm_out = startup_max_pwm;
-        }
-    }
-
-    // Giữ nguyên trần 175 đã được thực nghiệm khớp với toàn bộ mốc xung cua R500 & Ngã 3
+    // Xuất tối đa dải PWM 8-bit phần cứng (0..255), không giới hạn trần PWM
     if (pwm_out < 0)   pwm_out = 0;
-    if (pwm_out > 175) pwm_out = 175;
+    if (pwm_out > 255) pwm_out = 255;
     jgb37_motor_set_pwm(pwm_out);
 }

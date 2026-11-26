@@ -36,14 +36,14 @@ void app_main(void)
     pid_init();
     lyapunov_init();
 
-    // 4. Khởi tạo máy trạng thái & Mutex đồng bộ trước khi bật các Task và Web Server
-    state_task_init();    // 50Hz  (20ms) trên Core 0 - Quản lý trạng thái, Mutex & bảo vệ thời gian
-    obstacle_task_init(); // 50Hz  (20ms) trên Core 0 - Đọc VL53L0X & chọn nhánh
-    control_task_init();  // 100Hz (10ms) trên Core 1 - Đọc TCRT5000, Encoder, Lyapunov & Ghi mẫu
-
-    // 5. Khởi tạo giao tiếp Wi-Fi SoftAP & HTTP Web Server Dashboard
+    // 4. Khởi tạo giao tiếp Wi-Fi SoftAP & HTTP Web Server Dashboard
     wifi_init_softap();
     web_server_init();
+
+    // 5. Khởi chạy các tác vụ thời gian thực FreeRTOS (Tasks)
+    obstacle_task_init(); // 50Hz  (20ms) trên Core 0 - Đọc VL53L0X & chọn nhánh
+    state_task_init();    // 50Hz  (20ms) trên Core 0 - Quản lý trạng thái & bảo vệ thời gian
+    control_task_init();  // 100Hz (10ms) trên Core 1 - Đọc TCRT5000, Encoder, Lyapunov & Ghi mẫu
 
     ESP_LOGI(TAG, "He thong da san sang! Truy cap http://192.168.4.1 de dieu khien.");
 }

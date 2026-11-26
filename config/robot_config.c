@@ -15,7 +15,9 @@ float mmPerPulse        = WHEEL_CIRCUM_MM / PULSES_PER_WHEEL_REV;
 
 float targetSpeedMS     = 2.10f;
 float r500SpeedMS       = 0.90f;
+float r500ExitSpeedMS   = 1.35f;
 float r800SpeedMS       = 0.85f;
+float r800ExitSpeedMS   = 1.30f;
 float endSlowSpeedMS    = 0.50f;
 
 float k2_lyapunov       = 0.000075f;
@@ -28,9 +30,11 @@ float r500K3Gain        = 1.35f;
 float r800K2Boost       = 1.00f;
 float r800K3Gain        = 1.20f;
 
-int   obsThresMm        = 700;
+int   obsMinMm          = OBS_MIN_MM_DEFAULT;
+int   obsThresMm        = OBS_MAX_MM_DEFAULT;
+long  tofScanStartEnc   = ENC_TOF_SCAN_START;
+long  tofScanEndEnc     = ENC_TOF_SCAN_END;
 float E2_OFFSET         = 0.0f;
-volatile int branchMode = BRANCH_MODE_AUTO;
 
 // Bộ nhớ ghi dữ liệu thực nghiệm 100Hz
 LogSample logBuffer[MAX_LOG_SAMPLES];
@@ -44,7 +48,9 @@ void robot_config_init(void)
 
     targetSpeedMS     = 2.10f;
     r500SpeedMS       = 0.90f;
+    r500ExitSpeedMS   = 1.35f;
     r800SpeedMS       = 0.85f;
+    r800ExitSpeedMS   = 1.30f;
     endSlowSpeedMS    = 0.50f;
 
     k2_lyapunov       = 0.000075f;
@@ -57,9 +63,11 @@ void robot_config_init(void)
     r800K2Boost       = 1.00f;
     r800K3Gain        = 1.20f;
 
-    obsThresMm        = 700;
+    obsMinMm          = OBS_MIN_MM_DEFAULT;
+    obsThresMm        = OBS_MAX_MM_DEFAULT;
+    tofScanStartEnc   = ENC_TOF_SCAN_START;
+    tofScanEndEnc     = ENC_TOF_SCAN_END;
     E2_OFFSET         = 0.0f;
-    branchMode        = BRANCH_MODE_AUTO;
 
     robot_config_clear_log();
 }

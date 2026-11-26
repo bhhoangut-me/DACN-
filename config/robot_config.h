@@ -35,7 +35,8 @@ extern "C" {
 
 #define KP_MOTOR_DEFAULT        0.2089f     // Hệ số tỉ lệ PI động cơ
 #define KI_MOTOR_DEFAULT        1.4412f     // Hệ số tích phân PI động cơ
-#define ACCEL_RAMP_MS2          2.0f        // Gia tốc tăng tốc mượt tối đa (2.0 m/s^2)
+#define ACCEL_RAMP_MS2          2.0f        // Gia tốc tăng tốc mượt trên đường thẳng (2.0 m/s^2)
+#define CURVE_ACCEL_RAMP_MS2    0.75f       // Gia tốc tăng tốc êm trong cua (giữ tải bánh lái trước N2)
 
 #ifndef M_PI_F
 #define M_PI_F                  3.14159265358979323846f
@@ -44,13 +45,17 @@ extern "C" {
 // =========================================================================
 // 3. MỐC XUNG ENCODER (ENC_X4) PHÂN ĐOẠN QUỸ ĐẠO SA BÀN (BẢN FINAL)
 // =========================================================================
+#define ENC_TOF_SCAN_START      5500L   // Bắt đầu bật cảm biến VL53L0X (~1380 mm - cửa sổ hẹp bám sát vùng vật cản)
+#define ENC_TOF_SCAN_END        7800L   // Tắt cảm biến VL53L0X (~1960 mm - bao trọn vùng vật cản thật ~6500..7350)
 #define ENC_SEAM_FILTER_START   8000L   // Bắt đầu vùng lọc nhiễu mối ghép bàn trước cua R500
 #define ENC_R500_ENTRY          9000L   // Điểm bắt đầu vào cua phải R500 -> TẮT CẢM BIẾN KHOẢNG CÁCH
 #define ENC_R500_CORE_START     10000L  // Điểm bắt đầu khóa trần nhả lái giữ cung tròn R500
+#define ENC_R500_ACCEL_START    11200L  // Điểm bắt đầu cho phép tăng tốc dần trong cua R500 (khi |e2| ổn định)
 #define ENC_R500_CORE_END       15900L  // Điểm bắt đầu giảm dần góc bù nền để thoát cua R500
 #define ENC_R500_EXIT           16700L  // Điểm thoát hoàn toàn cua R500 ra đoạn thẳng ngắn (~4200 mm)
 #define ENC_FORK_WIN_START      17000L  // Cửa sổ bắt đầu cho phép nhận diện Ngã 3 (~4270 mm)
 #define ENC_FORK_WIN_END        19600L  // Cửa sổ kết thúc nhận diện Ngã 3 (~4925 mm)
+#define ENC_R800_ACCEL_START    20500L  // Điểm bắt đầu cho phép tăng tốc dần nửa sau cua R800 thoát ra đường thẳng cuối
 #define ENC_R800_END            22800L  // Điểm kết thúc cua R800 chuyển vào đoạn thẳng đích (~6230 mm)
 #define ENC_FINAL_SLOWDOWN      26300L  // Điểm bắt đầu giảm tốc nhẹ chờ bắt vạch kết thúc line
 #define ENC_INSTANT_STOP_ARM    25000L  // Từ mốc này trở đi, hễ 8 mắt toàn trắng là phanh dừng tức khắc (+-5mm)
@@ -78,11 +83,11 @@ extern const int   ADC_MAX_CAL[8];
 #define OBSTACLE_LOOP_MS        20UL    // Chu kỳ đọc cảm biến VL53L0X 20ms (50Hz)
 #define STATE_LOOP_MS           20UL    // Chu kỳ cập nhật máy trạng thái 20ms (50Hz)
 
-#define TOF_OFFSET_MM           56      // Offset cố định +56mm cộng vào kết quả đo VL53L0X
-#define OBS_MIN_VALID_MM        350     // Ngưỡng dưới loại bỏ phản xạ mặt sàn / tay người (< 350mm là nhiễu vì nhánh cách 500mm)
-#define OBS_ENC_WIN_START       2500L   // Bắt đầu cửa sổ quét vật cản từ xung 2500 (~63cm sau vạch xuất phát)
-#define OBS_ENC_WIN_END         8200L   // Kết thúc cửa sổ quét vật cản tại xung 8200 (trước khi vào cua R500)
-#define OBS_MIN_HITS            2       // Yêu cầu >= 2 phép đo hợp lệ LIÊN TIẾP để chốt có vật cản (lọc 100% gai nhiễu đơn)
+#define TOF_OFFSET_MM           -56     // Offset hiệu chuẩn tĩnh (-56mm theo mục 5.4.6 báo cáo)
+#define OBS_MIN_MM_DEFAULT      320     // Cận dưới lọc nhiễu vật cản (loại bỏ giá trị rác gần như 219mm)
+#define OBS_MAX_MM_DEFAULT      680     // Cận trên ngưỡng phát hiện vật cản nhánh gần (~475mm)
+#define OBS_MIN_HITS            2       // Yêu cầu >= 2 mẫu hợp lệ LIÊN TIẾP trong dải [min..max] để chống nhiễu 1 khung hình
+#define OBS_MAX_JUMP_MM         120     // Độ nhảy tối đa cho phép giữa 2 mẫu liên tiếp trên vật cản thật (mm)
 
 // =========================================================================
 // 6. BỘ NHỚ GHI DỮ LIỆU THỰC NGHIỆM (DATA LOGGER 100Hz XUẤT FILE .TXT)
@@ -110,10 +115,12 @@ extern float maxRunTimeSec;     // Thời gian chạy tối đa bảo vệ xe (1
 extern float pulsesPerWheelRev; // Số xung encoder trên 1 vòng bánh xe (1000.0f)
 extern float mmPerPulse;        // Quãng đường đi được trên 1 xung encoder (mm)
 
-// 4 Mức vận tốc xe (m/s) theo phân đoạn sa bàn
+// Các mức vận tốc xe (m/s) theo phân đoạn sa bàn (Slow in, Fast out)
 extern float targetSpeedMS;     // Vận tốc đường thẳng mục tiêu (2.10 m/s)
-extern float r500SpeedMS;       // Vận tốc ôm cua tròn R500 (0.90 m/s)
-extern float r800SpeedMS;       // Vận tốc qua Ngã 3 & cua R800 (0.85 m/s)
+extern float r500SpeedMS;       // Vận tốc vào cua tròn R500 (0.90 m/s)
+extern float r500ExitSpeedMS;   // Vận tốc tăng dần thoát cua R500 (1.35 m/s)
+extern float r800SpeedMS;       // Vận tốc qua Ngã 3 & vào cua R800 (0.85 m/s)
+extern float r800ExitSpeedMS;   // Vận tốc tăng dần thoát cua R800 (1.30 m/s)
 extern float endSlowSpeedMS;    // Vận tốc giảm tốc đoạn cuối sau 26300 xung (0.50 m/s)
 
 // Bộ thông số Lyapunov cơ sở & Gain riêng cho R500, R800
@@ -127,17 +134,11 @@ extern float r500K3Gain;        // Hệ số nhân giảm chấn k3 khi vào cua
 extern float r800K2Boost;       // Hệ số khuếch đại k2 tăng thêm trong cua R800 (1.00)
 extern float r800K3Gain;        // Hệ số nhân giảm chấn k3 trong cua R800 (1.20)
 
-extern int   obsThresMm;        // Ngưỡng phân biệt vật cản (mặc định < 700mm rẽ trái)
+extern int   obsMinMm;          // Cận dưới khoảng cách vật cản hợp lệ (mặc định 320mm - lọc nhiễu gần)
+extern int   obsThresMm;        // Cận trên khoảng cách vật cản hợp lệ (mặc định 680mm)
+extern long  tofScanStartEnc;   // Mốc xung Encoder bắt đầu quét VL53L0X (mặc định 4500)
+extern long  tofScanEndEnc;     // Mốc xung Encoder kết thúc quét VL53L0X (mặc định 7200)
 extern float E2_OFFSET;         // Độ lệch bù tâm cảm biến line (mm)
-
-// Chế độ chọn nhánh tại Ngã 3 mỗi lần chạy:
-typedef enum {
-    BRANCH_MODE_AUTO       = 0, // Tự động theo cảm biến VL53L0X (< obsThresMm -> Line Trên, ngược lại Line Dưới)
-    BRANCH_MODE_FORCE_DOWN = 1, // Cố định chạy LINE DƯỚI (Rẽ Phải tại Ngã 3)
-    BRANCH_MODE_FORCE_UP   = 2  // Cố định chạy LINE TRÊN (Rẽ Trái tại Ngã 3)
-} BranchSelectMode;
-
-extern volatile int branchMode; // Mặc định: BRANCH_MODE_AUTO (0)
 
 /**
  * @brief Khởi tạo các thông số cấu hình mặc định (bản Final) và bộ đệm dữ liệu

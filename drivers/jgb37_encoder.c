@@ -95,8 +95,6 @@ long jgb37_encoder_get_reliable_pulses(void)
 
 void jgb37_encoder_reset_run(void)
 {
-    // Reset nguyên tử cả bộ đếm có dấu và tuyệt đối về 0 để việc đẩy lùi xe bằng tay
-    // trước vạch xuất phát ở các lần chạy thứ 2, 3... không làm sai lệch tỷ lệ 0.7f
     portENTER_CRITICAL(&encoder_spinlock);
     encoderPulses   = 0;
     encoderAbsSteps = 0;
