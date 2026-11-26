@@ -7,9 +7,13 @@
 
 #include <math.h>
 #include "esp_timer.h"
+#include "esp_log.h"
+
+static const char *TAG = "LYAPUNOV";
 
 int   trackStage        = 1;
 bool  inR500Curve       = false;
+long  r500EncOffset     = 0;
 bool  forkMaskActive    = false;
 bool  forkAlreadyPassed = false;
 float forkDetectedAtMm  = 0.0f;
@@ -22,6 +26,8 @@ float de2_dt_mms        = 0.0f;
 float e3_rad            = 0.0f;
 
 static uint32_t s_all_white_start_ms = 0;
+static bool     s_r500_synced        = false;
+static int      s_r500_confirm_cnt   = 0;
 
 static inline float clamp_f(float val, float min_v, float max_v)
 {
@@ -42,6 +48,9 @@ void lyapunov_init(void)
 {
     trackStage           = 1;
     inR500Curve          = false;
+    r500EncOffset        = 0;
+    s_r500_synced        = false;
+    s_r500_confirm_cnt   = 0;
     forkMaskActive       = false;
     forkAlreadyPassed    = false;
     forkDetectedAtMm     = 0.0f;
@@ -58,6 +67,9 @@ void lyapunov_reset_run(void)
 {
     trackStage           = 1;
     inR500Curve          = false;
+    r500EncOffset        = 0;
+    s_r500_synced        = false;
+    s_r500_confirm_cnt   = 0;
     forkMaskActive       = false;
     forkAlreadyPassed    = false;
     forkDetectedAtMm     = 0.0f;
@@ -88,20 +100,23 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
     int center4_high_count = 0;
     tctr5000_analyze(&max_raw_adc, &high_sensor_count, &center4_high_count);
 
-    // --- BƯỚC 1: XÁC ĐỊNH PHÂN ĐOẠN SA BÀN THEO XUNG ENCODER (ENC_X4) ---
+    // Xung Encoder đã đồng bộ theo mốc chạm cua R500 thực tế (trước khi chạm R500 thì r500EncOffset = 0)
+    long enc_sync = enc_pulses - r500EncOffset;
+    if (enc_sync < 0) {
+        enc_sync = 0;
+    }
+
+    // --- BƯỚC 1: XÁC ĐỊNH PHÂN ĐOẠN SA BÀN THEO XUNG ENCODER ĐÃ ĐỒNG BỘ ---
     if (!is_running) {
         trackStage = 1;
-    } else if (enc_pulses < ENC_R500_ENTRY) {
-        trackStage = 1; // Đoạn 1: Đường thẳng đầu tiên (bật cảm biến khoảng cách 50Hz)
-    } else if (enc_pulses < ENC_R500_EXIT) {
-        trackStage = 2; // Đoạn 2: Cua phải R500 (tắt cảm biến khoảng cách)
-        if (enc_pulses >= 10200L || e2_mm > 3.0f) {
-            inR500Curve = true;
-        }
-    } else if (enc_pulses < ENC_R800_END) {
+    } else if (enc_sync < ENC_R500_ENTRY) {
+        trackStage = 1; // Đoạn 1: Đường thẳng đầu tiên
+    } else if (enc_sync < ENC_R500_EXIT) {
+        trackStage = 2; // Đoạn 2: Vùng giảm tốc & Cua phải R500
+    } else if (enc_sync < ENC_R800_END) {
         trackStage  = 3; // Đoạn 3: Đoạn thẳng ngắn, Ngã 3 & Cua R800
         inR500Curve = false;
-    } else if (enc_pulses < ENC_FINAL_SLOWDOWN) {
+    } else if (enc_sync < ENC_FINAL_SLOWDOWN) {
         trackStage  = 4; // Đoạn 4: Đường thẳng cuối
         inR500Curve = false;
     } else {
@@ -109,11 +124,11 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
         inR500Curve = false;
     }
 
-    // --- BƯỚC 2: NHẬN DIỆN NGÃ 3 TRONG CỬA SỔ AN TOÀN (ENC = 17,000 .. 19,600) ---
+    // --- BƯỚC 2: NHẬN DIỆN NGÃ 3 TRONG CỬA SỔ AN TOÀN (ENC_SYNC = 17,000 .. 19,600) ---
     bool is_fork_pattern = (center4_high_count >= 3 && high_sensor_count >= 4) || (high_sensor_count >= 5);
 
     if (is_running && !forkAlreadyPassed &&
-        (enc_pulses >= ENC_FORK_WIN_START) && (enc_pulses <= ENC_FORK_WIN_END) && is_fork_pattern) {
+        (enc_sync >= ENC_FORK_WIN_START) && (enc_sync <= ENC_FORK_WIN_END) && is_fork_pattern) {
         forkMaskActive    = true;
         forkAlreadyPassed = true;
         forkDetectedAtMm  = distanceMm;
@@ -126,11 +141,13 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
     // --- BƯỚC 3: TÍNH SAI SỐ LỆCH NGANG e2 & DỪNG TỨC KHẮC KHI HẾT LINE CUỐI BÀI ---
     float weighted_sum = 0.0f;
     float total_weight = 0.0f;
+    bool  is_line_visible = false;
 
-    // Lọc nhiễu mối ghép bàn trước cửa cua R500
+    // Lọc nhiễu mối ghép bàn trước cửa cua R500 (tắt ngay khi đã vào cua R500 thật)
     bool is_seam_reflection = is_running &&
+                              !inR500Curve &&
                               (enc_pulses >= ENC_SEAM_FILTER_START) &&
-                              (enc_pulses < 10150L) &&
+                              (enc_pulses < 10350L) &&
                               (high_sensor_count >= 4);
 
     if (is_seam_reflection) {
@@ -195,7 +212,7 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
             }
         }
 
-        bool is_line_visible = (max_raw_adc >= RAW_LOST_THRES) && (total_weight > 10.0f);
+        is_line_visible = (max_raw_adc >= RAW_LOST_THRES) && (total_weight > 10.0f);
 
         if (is_line_visible) {
             s_all_white_start_ms = 0;
@@ -211,9 +228,9 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
         } else {
             // KHI BẮT ĐƯỢC TOÀN TRẮNG:
             if (is_running) {
-                // 1) Nếu xe đã qua mốc ENC_INSTANT_STOP_ARM (25,000 xung):
+                // 1) Nếu xe đã qua mốc ENC_INSTANT_STOP_ARM (25,000 xung đồng bộ):
                 // DỪNG NGAY LẬP TỨC (0ms delay) bằng phanh chủ động để sai số dịch dọc <= +-5mm!
-                if (enc_pulses >= ENC_INSTANT_STOP_ARM) {
+                if (enc_sync >= ENC_INSTANT_STOP_ARM) {
                     if (out_should_stop != NULL)             *out_should_stop = true;
                     if (out_instant_precision_brake != NULL) *out_instant_precision_brake = true;
                     return;
@@ -244,11 +261,49 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
         }
     }
 
+    // --- BƯỚC 3B: XÁC NHẬN CHẠM CUA R500 THẬT & TỰ ĐỘNG ĐỒNG BỘ MỐC ENCODER ---
+    // Loại bỏ hoàn toàn bẫy "bo sớm" (bẻ lái mù ở 10,200 xung hoặc chốt nhầm từ 1 nhịp lắc e2 > 3mm):
+    // Chỉ bật inR500Curve (gamma_ff = 24.5° & khóa trần 73°) khi 8 mắt THẬT SỰ thấy cua rẽ phải:
+    //   - e2 > 4.2 mm duy trì liên tiếp >= 30 ms (3 chu kỳ) với xu hướng không kéo ngược (de2/dt > -30)
+    //   - HOẶC e2 > 6.5 mm đang tiến vào cua (de2/dt > 0)
+    //   - Dự phòng an toàn cực biên ở 10,800 xung (~23cm sau mốc chuẩn) để không bao giờ bị treo
+    if (is_running && (trackStage == 2) && !inR500Curve) {
+        if (!is_seam_reflection && is_line_visible && (enc_pulses >= 9150L)) {
+            if (e2_mm > 4.2f && de2_dt_mms > -30.0f) {
+                s_r500_confirm_cnt++;
+            } else {
+                s_r500_confirm_cnt = 0;
+            }
+        } else {
+            s_r500_confirm_cnt = 0;
+        }
+
+        bool curve_confirmed = (s_r500_confirm_cnt >= 3) ||
+                               (!is_seam_reflection && is_line_visible && (enc_pulses >= 9150L) &&
+                                (e2_mm > 6.5f) && (de2_dt_mms > 0.0f));
+        bool backup_trigger  = (enc_pulses >= 10800L);
+
+        if (curve_confirmed || backup_trigger) {
+            inR500Curve = true;
+            if (!s_r500_synced) {
+                long raw_off = enc_pulses - ENC_R500_DETECT_NOMINAL;
+                if (raw_off < ENC_R500_OFFSET_MIN) raw_off = ENC_R500_OFFSET_MIN;
+                if (raw_off > ENC_R500_OFFSET_MAX) raw_off = ENC_R500_OFFSET_MAX;
+                r500EncOffset = raw_off;
+                s_r500_synced = true;
+                enc_sync      = enc_pulses - r500EncOffset;
+                ESP_LOGI(TAG, "R500 Sync (%s): rawEnc=%ld -> offset=%ld (syncEnc=%ld, e2=%.2fmm)",
+                         curve_confirmed ? "LINE" : "BACKUP",
+                         enc_pulses, r500EncOffset, enc_sync, e2_mm);
+            }
+        }
+    }
+
     float e2_eff = (fabsf(e2_mm) < 0.4f) ? 0.0f : e2_mm;
     float abs_e2 = fabsf(e2_eff);
 
-    // --- BƯỚC 4: CẬP NHẬT BỘ ĐIỀU KHIỂN ĐỘNG CƠ PI + FF ---
-    pid_update_motor_speed(dt, enc_pulses, abs_e2);
+    // --- BƯỚC 4: CẬP NHẬT BỘ ĐIỀU KHIỂN ĐỘNG CƠ PI + FF (DÙNG ENC_SYNC) ---
+    pid_update_motor_speed(dt, enc_sync, abs_e2);
 
     // --- BƯỚC 5: LUẬT ĐIỀU KHIỂN GÓC LÁI LYAPUNOV + BÙ ĐỘ CONG THEO PHÂN ĐOẠN ---
     float v_eff  = is_running ? fmaxf(actualSpeedMmS, 450.0f) : 600.0f;
@@ -271,7 +326,7 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
         min_servo_allowed = SERVO_STRAIGHT_DEG - max_straight_delta;
         max_servo_allowed = SERVO_STRAIGHT_DEG + max_straight_delta;
     } else if (trackStage == 2) {
-        // === ĐOẠN 2: CUA PHẢI R500 ===
+        // === ĐOẠN 2: VÙNG GIẢM TỐC VÀO CUA & CUA PHẢI R500 ===
         float r500_slope = 0.10f * (r500K2Boost / 1.45f);
         float r500_boost = (abs_e2 > 3.0f) ? (1.0f + clamp_f((abs_e2 - 3.0f) * r500_slope, 0.0f, r500K2Boost)) : 1.0f;
         k2_stage_mult = r500_boost;
@@ -280,19 +335,25 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
         k3_stage_mult = ((e2_eff * de2_dt_mms) >= 0.0f) ? r500K3Gain : r500_inward_damp;
 
         if (inR500Curve) {
-            if (enc_pulses <= ENC_R500_CORE_END) {
+            if (enc_sync <= ENC_R500_CORE_END) {
                 gamma_ff_deg = 24.5f;
-                if (enc_pulses >= ENC_R500_CORE_START && e2_eff > -2.5f) {
+                if (enc_sync >= ENC_R500_CORE_START && e2_eff > -2.5f) {
                     max_servo_allowed = 73.0f;
                 } else {
                     max_servo_allowed = 85.0f;
                 }
             } else {
-                float exit_ratio  = (float)(enc_pulses - ENC_R500_CORE_END) / (float)(ENC_R500_EXIT - ENC_R500_CORE_END);
+                float exit_ratio  = (float)(enc_sync - ENC_R500_CORE_END) / (float)(ENC_R500_EXIT - ENC_R500_CORE_END);
                 exit_ratio        = clamp_f(exit_ratio, 0.0f, 1.0f);
                 gamma_ff_deg      = 24.5f * (1.0f - exit_ratio);
                 max_servo_allowed = 73.0f + 32.0f * exit_ratio;
             }
+        } else {
+            // Đang giảm tốc trên đoạn thẳng trước khi mắt chạm mép cong R500:
+            // Giữ lái thẳng êm (gamma_ff = 0), vẫn mở hết góc phải 45° để sẵn sàng đón cua ngay khi chạm
+            gamma_ff_deg      = 0.0f;
+            min_servo_allowed = SERVO_STRAIGHT_DEG - servoMaxDelta; // 45.0°
+            max_servo_allowed = 105.0f;
         }
     } else if (trackStage == 3) {
         // === ĐOẠN 3: ĐOẠN THẲNG NGẮN, NGÃ 3 & CUA CHỮ S R800 ===
@@ -313,15 +374,15 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
                 min_servo_allowed = 86.0f;
                 max_servo_allowed = 124.0f;
             }
-        } else if (enc_pulses < 17800L) {
+        } else if (enc_sync < 17800L) {
             gamma_ff_deg      = 0.0f;
             min_servo_allowed = 55.0f;
             max_servo_allowed = 106.0f;
         } else {
             if (!steer_left_at_fork) {
-                if (enc_pulses < 20400L && e2_eff > 2.5f) {
+                if (enc_sync < 20400L && e2_eff > 2.5f) {
                     gamma_ff_deg = 8.0f;
-                } else if (enc_pulses >= 20500L && e2_eff < -2.5f) {
+                } else if (enc_sync >= 20500L && e2_eff < -2.5f) {
                     gamma_ff_deg = -10.0f;
                 } else {
                     gamma_ff_deg = 0.0f;
@@ -329,9 +390,9 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
                 min_servo_allowed = (e2_eff > 18.0f)  ? 48.0f  : 56.0f;
                 max_servo_allowed = (e2_eff < -18.0f) ? 122.0f : 116.0f;
             } else {
-                if (enc_pulses < 20400L && e2_eff < -2.5f) {
+                if (enc_sync < 20400L && e2_eff < -2.5f) {
                     gamma_ff_deg = -8.0f;
-                } else if (enc_pulses >= 20500L && e2_eff > 2.5f) {
+                } else if (enc_sync >= 20500L && e2_eff > 2.5f) {
                     gamma_ff_deg = 10.0f;
                 } else {
                     gamma_ff_deg = 0.0f;

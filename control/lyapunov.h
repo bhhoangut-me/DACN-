@@ -11,6 +11,7 @@ extern "C" {
 // Các biến trạng thái của bộ điều khiển đa phân đoạn Lyapunov và nhận diện Ngã 3
 extern int   trackStage; // 1: Thẳng đầu | 2: Cua R500 | 3: Ngã 3 & R800 | 4: Thẳng cuối | 5: Giảm tốc cuối
 extern bool  inR500Curve;
+extern long  r500EncOffset; // Độ lệch xung tự động đồng bộ tại cửa cua R500 (bù đặt lệch vị trí & trượt bánh)
 extern bool  forkMaskActive;
 extern bool  forkAlreadyPassed;
 extern float forkDetectedAtMm;

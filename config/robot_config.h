@@ -48,7 +48,10 @@ extern "C" {
 #define ENC_TOF_SCAN_START      5500L   // Bắt đầu bật cảm biến VL53L0X (~1380 mm - cửa sổ hẹp bám sát vùng vật cản)
 #define ENC_TOF_SCAN_END        7800L   // Tắt cảm biến VL53L0X (~1960 mm - bao trọn vùng vật cản thật ~6500..7350)
 #define ENC_SEAM_FILTER_START   8000L   // Bắt đầu vùng lọc nhiễu mối ghép bàn trước cua R500
-#define ENC_R500_ENTRY          9000L   // Điểm bắt đầu vào cua phải R500 -> TẮT CẢM BIẾN KHOẢNG CÁCH
+#define ENC_R500_ENTRY          9000L   // Điểm bắt đầu giảm tốc chuẩn bị vào cua phải R500
+#define ENC_R500_DETECT_NOMINAL 9900L   // Mốc xung danh định khi 8 mắt chạm mép cong đầu cua R500 (để tự đồng bộ Encoder)
+#define ENC_R500_OFFSET_MIN     -350L   // Giới hạn bù âm tối đa nếu đặt xe nhích lên trước (~-8.8 cm)
+#define ENC_R500_OFFSET_MAX     550L    // Giới hạn bù dương tối đa nếu đặt xe lùi sau / trượt bánh đề pa (~+13.8 cm)
 #define ENC_R500_CORE_START     10000L  // Điểm bắt đầu khóa trần nhả lái giữ cung tròn R500
 #define ENC_R500_ACCEL_START    11200L  // Điểm bắt đầu cho phép tăng tốc dần trong cua R500 (khi |e2| ổn định)
 #define ENC_R500_CORE_END       15900L  // Điểm bắt đầu giảm dần góc bù nền để thoát cua R500
