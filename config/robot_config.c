@@ -14,8 +14,8 @@ float pulsesPerWheelRev = PULSES_PER_WHEEL_REV;
 float mmPerPulse        = WHEEL_CIRCUM_MM / PULSES_PER_WHEEL_REV;
 
 float targetSpeedMS     = 2.10f;
-float r500SpeedMS       = 0.90f;
-float r500ExitSpeedMS   = 1.35f;
+float r500SpeedMS       = 0.85f;
+float r500ExitSpeedMS   = 1.20f;
 float r800SpeedMS       = 0.85f;
 float r800ExitSpeedMS   = 1.30f;
 float endSlowSpeedMS    = 0.50f;
@@ -47,8 +47,8 @@ void robot_config_init(void)
     mmPerPulse        = WHEEL_CIRCUM_MM / pulsesPerWheelRev;
 
     targetSpeedMS     = 2.10f;
-    r500SpeedMS       = 0.90f;
-    r500ExitSpeedMS   = 1.35f;
+    r500SpeedMS       = 0.85f;
+    r500ExitSpeedMS   = 1.20f;
     r800SpeedMS       = 0.85f;
     r800ExitSpeedMS   = 1.30f;
     endSlowSpeedMS    = 0.50f;

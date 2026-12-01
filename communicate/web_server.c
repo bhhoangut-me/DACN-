@@ -223,13 +223,13 @@ static esp_err_t handle_export_txt(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"Du_lieu_thuc_nghiem_robot.txt\"");
 
     // Dòng 1: Ghi lại toàn bộ điều kiện đầu vào lúc thử nghiệm
-    char cond_line[480];
+    char cond_line[520];
     snprintf(cond_line, sizeof(cond_line),
-             "# Dieu kien: V_thang=%.2fm/s | V_R500=%.2f->%.2fm/s | V_R800=%.2f->%.2fm/s | V_cuoi=%.2fm/s | PI(Kp=%.4f,Ki=%.4f) | k2=%.6f | k3=%.2f | R500(BoostK2=%.2f,GainK3=%.2f) | R800(BoostK2=%.2f,GainK3=%.2f) | ToF_Win=%ld..%ld | VatCan=%d..%dmm(Hit=%d/%d->%s)\r\n",
+             "# Dieu kien: V_thang=%.2fm/s | V_R500=%.2f->%.2fm/s | V_R800=%.2f->%.2fm/s | V_cuoi=%.2fm/s | PI(Kp=%.4f,Ki=%.4f) | k2=%.6f | k3=%.2f | R500(BoostK2=%.2f,GainK3=%.2f,SyncOff=%+ld) | R800(BoostK2=%.2f,GainK3=%.2f) | ToF_Win=%ld..%ld | VatCan=%d..%dmm(Hit=%d/%d->%s)\r\n",
              targetSpeedMS, r500SpeedMS, r500ExitSpeedMS, r800SpeedMS, r800ExitSpeedMS, endSlowSpeedMS,
              KP_MOTOR_DEFAULT, KI_MOTOR_DEFAULT,
              k2_lyapunov, k3_damping,
-             r500K2Boost, r500K3Gain,
+             r500K2Boost, r500K3Gain, r500EncOffset,
              r800K2Boost, r800K3Gain,
              tofScanStartEnc, tofScanEndEnc,
              obsMinMm, obsThresMm, obsHitCount, OBS_MIN_HITS,

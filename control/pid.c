@@ -20,20 +20,28 @@ static inline float clamp_f(float val, float min_v, float max_v)
 }
 
 /**
- * @brief Tính hệ số ổn định [0.0 .. 1.0] theo sai số lệch ngang |e2| để kiểm soát tăng tốc trong cua:
- *        - |e2| <= 3.5 mm -> 1.0 (bám tâm rất tốt, cho phép tăng tốc dần thoát cua)
- *        - 3.5 < |e2| < 8.5 mm -> giảm tuyến tính về 0.0
- *        - |e2| >= 8.5 mm -> 0.0 (tự động ghìm về tốc độ vào cua để chống văng khỏi line)
+ * @brief Tính hệ số ổn định [0.0 .. 1.0] theo CẢ sai số lệch ngang |e2| VÀ sai số góc hướng |e3|:
+ *        - Chỉ tăng tốc thoát cua khi xe thực sự bám êm trên cung tròn (không phải lúc đang lao chéo!)
+ *        - |e2| <= 3.5mm & |e3| <= 2.0° -> 1.0; |e2| >= 7.5mm hoặc |e3| >= 4.5° -> 0.0
  */
-static float compute_curve_stability(float abs_e2)
+static float compute_curve_stability(float abs_e2, float abs_e3_rad)
 {
-    if (abs_e2 <= 3.5f) {
-        return 1.0f;
+    float stab_e2 = 1.0f;
+    if (abs_e2 >= 7.5f) {
+        stab_e2 = 0.0f;
+    } else if (abs_e2 > 3.5f) {
+        stab_e2 = (7.5f - abs_e2) / 4.0f;
     }
-    if (abs_e2 >= 8.5f) {
-        return 0.0f;
+
+    float abs_e3_deg = abs_e3_rad * (180.0f / M_PI_F);
+    float stab_e3 = 1.0f;
+    if (abs_e3_deg >= 4.5f) {
+        stab_e3 = 0.0f;
+    } else if (abs_e3_deg > 2.0f) {
+        stab_e3 = (4.5f - abs_e3_deg) / 2.5f;
     }
-    return (8.5f - abs_e2) / 5.0f;
+
+    return stab_e2 * stab_e3;
 }
 
 void pid_init(void)
@@ -70,15 +78,15 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
         activeTargetSpeedMS = endSlowSpeedMS;
     } else if (trackStage == 2) {
         // Đoạn 2: Cua phải R500
-        if (enc_pulses < ENC_R500_ACCEL_START) {
-            // Pha 1 (9000..11200): Giữ tốc độ vào cua thấp để bánh lái trước bám chắc
+        if (!inR500Curve || enc_pulses < ENC_R500_ACCEL_START) {
+            // Pha 1 (đang giảm tốc trước cua hoặc đầu cua < 11200): Giữ tốc độ vào cua thấp để bánh lái trước bám chắc
             activeTargetSpeedMS = r500SpeedMS;
         } else {
             // Pha 2 (11200..16700): Đã ôm ổn định cung tròn -> Tăng tốc dần theo tiến độ & độ ổn định |e2|
             float progress  = (float)(enc_pulses - ENC_R500_ACCEL_START)
                             / (float)(ENC_R500_EXIT - ENC_R500_ACCEL_START);
             progress        = clamp_f(progress, 0.0f, 1.0f);
-            float stability = compute_curve_stability(abs_e2);
+            float stability = compute_curve_stability(abs_e2, fabsf(e3_rad));
             float v_exit    = fmaxf(r500ExitSpeedMS, r500SpeedMS);
             activeTargetSpeedMS = r500SpeedMS + (v_exit - r500SpeedMS) * progress * stability;
         }
@@ -92,7 +100,7 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
             float progress  = (float)(enc_pulses - ENC_R800_ACCEL_START)
                             / (float)(ENC_R800_END - ENC_R800_ACCEL_START);
             progress        = clamp_f(progress, 0.0f, 1.0f);
-            float stability = compute_curve_stability(abs_e2);
+            float stability = compute_curve_stability(abs_e2, fabsf(e3_rad));
             float v_exit    = fmaxf(r800ExitSpeedMS, r800SpeedMS);
             activeTargetSpeedMS = r800SpeedMS + (v_exit - r800SpeedMS) * progress * stability;
         } else {
@@ -101,6 +109,19 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
     } else {
         // Đoạn 1 (Thẳng đầu) & Đoạn 4 (Thẳng cuối): Chạy tốc độ đường thẳng
         activeTargetSpeedMS = targetSpeedMS;
+    }
+
+    // 1B. BẢO VỆ CHỐNG TRƯỢT BÁNH TRƯỚC TRONG CUA (AUTOMATIC CURVE-GRIP SPEED TRIM):
+    //     - Khi đang bám tốt (|e2| <= 7mm): KHÔNG giảm tốc, chạy đúng tốc độ đặt.
+    //     - Nếu xe bị văng |e2| > 7mm trong R500/R800: hạ dần tốc độ tối đa -28% (sàn 0.58 m/s)
+    //       -> giảm lực ly tâm mv^2/R gần 50%, giúp lốp trước bám lại ngay thay vì trượt thẳng ra ngoài!
+    if ((trackStage == 2 || trackStage == 3) && (enc_pulses < ENC_FINAL_SLOWDOWN) && (abs_e2 > 7.0f)) {
+        float trim_ratio = 0.28f * clamp_f((abs_e2 - 7.0f) / 13.0f, 0.0f, 1.0f);
+        float v_base_cur = (trackStage == 2) ? r500SpeedMS : r800SpeedMS;
+        float v_grip_cap = fmaxf(v_base_cur * (1.0f - trim_ratio), 0.58f);
+        if (activeTargetSpeedMS > v_grip_cap) {
+            activeTargetSpeedMS = v_grip_cap;
+        }
     }
 
     // 2. Tạo quỹ đạo tăng tốc mượt (Smooth Ramp):
@@ -130,17 +151,18 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
     float pwm_p   = KP_MOTOR_DEFAULT * err_rpm;
 
     motorIntegral += KI_MOTOR_DEFAULT * err_rpm * dt;
-    motorIntegral  = clamp_f(motorIntegral, -45.0f, 45.0f); // Chống bão hòa tích phân (Anti-windup)
+    motorIntegral  = clamp_f(motorIntegral, -75.0f, 75.0f); // Nới trần Anti-windup (+-75) để tự bù mượt khi sụt áp pin (12.6V -> 10.5V)
 
     int pwm_out = (int)roundf(pwm_ff + pwm_p + motorIntegral);
 
-    // 6. Hãm trớn chủ động tại điểm chuyển tiếp giảm tốc (vào R500 và vào vùng giảm tốc cuối):
-    bool entering_r500_fast  = (trackStage == 2) && (enc_pulses < 10750L) && (abs_e2 > 4.5f) && (actualSpeedMS > (r500SpeedMS + 0.06f));
+    // 6. Hãm trớn chủ động ĐỒNG NHẤT tại điểm chuyển tiếp giảm tốc (không phụ thuộc |e2| để quãng phanh vào R500 luôn y hệt nhau):
+    bool entering_r500_fast  = (trackStage == 2) && (enc_pulses < 9800L) && (actualSpeedMS > (r500SpeedMS + 0.10f));
     bool entering_final_fast = (enc_pulses >= ENC_FINAL_SLOWDOWN) && (enc_pulses < 26800L) && (actualSpeedMS > (endSlowSpeedMS + 0.06f));
 
     if (entering_r500_fast) {
         motorIntegral = 0.0f;
-        pwm_out       = 20; // Nhả trớn nhanh về r500SpeedMS ngay cửa cua R500
+        // Giảm tốc êm hai bậc (thay vì cắt thẳng PWM=0 làm giật đuôi xe ở 2.1m/s!)
+        pwm_out       = (actualSpeedMS > (r500SpeedMS + 0.35f)) ? 12 : 28;
     } else if (entering_final_fast) {
         motorIntegral = 0.0f;
         pwm_out       = 10; // Nhả trớn nhanh về endSlowSpeedMS ngay mốc giảm tốc cuối

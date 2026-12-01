@@ -44,6 +44,7 @@ static void IRAM_ATTR isr_encoder_x4(void *arg)
     uint8_t b = (in1 >> (PIN_ENC_B - 32)) & 0x01;
     uint8_t curState = (uint8_t)((a << 1) | b);
 
+    portENTER_CRITICAL_ISR(&encoder_spinlock);
     uint8_t idx = (uint8_t)((prevEncState << 2) | curState);
     int8_t dir = QUAD_TABLE[idx];
 
@@ -55,6 +56,7 @@ static void IRAM_ATTR isr_encoder_x4(void *arg)
         encoderAbsSteps++;
         prevEncState = curState;
     }
+    portEXIT_CRITICAL_ISR(&encoder_spinlock);
 }
 
 void jgb37_encoder_init(void)
@@ -90,7 +92,12 @@ long jgb37_encoder_get_reliable_pulses(void)
     long absP    = encoderAbsSteps;
     portEXIT_CRITICAL(&encoder_spinlock);
 
-    return (signedP < (long)(absP * 0.7f)) ? absP : signedP;
+    // Chỉ chuyển sang dùng absP khi đứt 1 dây kênh A/B hoàn toàn (signedP gần bằng 0);
+    // Tuyệt đối không nhảy sang absP giữa chừng để tránh nhiễu EMI làm nhảy cóc xung gây bo cua sớm!
+    if (signedP < 20L && absP > 60L) {
+        return absP;
+    }
+    return signedP;
 }
 
 void jgb37_encoder_reset_run(void)

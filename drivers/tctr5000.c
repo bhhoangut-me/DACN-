@@ -18,6 +18,14 @@ float normSensor[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
 static adc_oneshot_unit_handle_t adc1_handle = NULL;
 
+static inline int median3_i(int a, int b, int c)
+{
+    if (a > b) { int t = a; a = b; b = t; }
+    if (b > c) { int t = b; b = c; c = t; }
+    if (a > b) { int t = a; a = b; b = t; }
+    return b;
+}
+
 void tctr5000_init(void)
 {
     adc_oneshot_unit_init_cfg_t init_config1 = {
@@ -33,7 +41,7 @@ void tctr5000_init(void)
     };
     ESP_ERROR_CHECK(adc_oneshot_config_channel(adc1_handle, ADC_CHANNEL_0, &config));
 
-    ESP_LOGI(TAG, "Da khoi tao 8 mat TCRT5000 qua HEF4051B (ADC1_CH0 - GPIO %d)", PIN_MUX_Z);
+    ESP_LOGI(TAG, "Da khoi tao 8 mat TCRT5000 qua HEF4051B (ADC1_CH0 + Median-of-3, GPIO %d)", PIN_MUX_Z);
 }
 
 void tctr5000_read_all(void)
@@ -44,12 +52,21 @@ void tctr5000_read_all(void)
         gpio_set_level(PIN_SS2, (ch & 0x02) ? 1 : 0);
         gpio_set_level(PIN_SS3, (ch & 0x04) ? 1 : 0);
 
-        // Chờ 15us để ổn định tín hiệu đầu ra Multiplexer
-        esp_rom_delay_us(15);
+        // Chờ 20us để đầu ra Multiplexer HEF4051B ổn định hoàn toàn
+        esp_rom_delay_us(20);
 
         int raw_val = 0;
         if (adc1_handle != NULL) {
-            adc_oneshot_read(adc1_handle, ADC_CHANNEL_0, &raw_val);
+            // Đọc bỏ 1 mẫu xả tụ S&H của kênh trước (chống xuyên nhiễu giữa các mắt)
+            int dummy = 0;
+            adc_oneshot_read(adc1_handle, ADC_CHANNEL_0, &dummy);
+
+            // Lọc trung vị 3 mẫu (Median-of-3): triệt tiêu 100% gai nhiễu đơn lẻ
+            int s0 = 0, s1 = 0, s2 = 0;
+            adc_oneshot_read(adc1_handle, ADC_CHANNEL_0, &s0);
+            adc_oneshot_read(adc1_handle, ADC_CHANNEL_0, &s1);
+            adc_oneshot_read(adc1_handle, ADC_CHANNEL_0, &s2);
+            raw_val = median3_i(s0, s1, s2);
         }
         lineAdc[i] = raw_val;
 

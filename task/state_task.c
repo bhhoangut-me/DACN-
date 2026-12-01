@@ -9,6 +9,7 @@
 #include "obstacle_task.h"
 
 #include <stdlib.h>
+#include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_timer.h"
@@ -77,10 +78,13 @@ void state_task_stop_robot(bool instant_precision_brake)
         robot_config_record_sample(elapsed_ms, total_p, actualSpeedMS, lineAdc,
                                    currentServoDeg, e2_mm, e3_rad, currentDistMm);
 
-        // Nếu dừng ở vạch kết thúc line: kích xung ngược 18ms triệt tiêu động lượng rồi khóa cứng cầu H
-        if (instant_precision_brake && actualSpeedMS > 0.20f) {
+        // Nếu dừng ở vạch kết thúc line: kích xung ngược tỉ lệ theo tốc độ thực tế (bù sụt áp pin & đổi V_cuoi) rồi khóa cứng cầu H
+        if (instant_precision_brake && actualSpeedMS > 0.15f) {
+            int plug_ms = (int)roundf((actualSpeedMS / 0.50f) * 18.0f);
+            if (plug_ms < 10) plug_ms = 10;
+            if (plug_ms > 28) plug_ms = 28;
             jgb37_motor_set_pwm(-155);
-            vTaskDelay(pdMS_TO_TICKS(18));
+            vTaskDelay(pdMS_TO_TICKS(plug_ms));
         }
         jgb37_motor_brake_hard();
         vTaskDelay(pdMS_TO_TICKS(180)); // Giữ khóa cứng hai cực động cơ 180ms để đứng yên hoàn toàn tại đích

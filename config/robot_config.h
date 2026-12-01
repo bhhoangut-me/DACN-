@@ -48,12 +48,16 @@ extern "C" {
 #define ENC_TOF_SCAN_START      5500L   // Bắt đầu bật cảm biến VL53L0X (~1380 mm - cửa sổ hẹp bám sát vùng vật cản)
 #define ENC_TOF_SCAN_END        7800L   // Tắt cảm biến VL53L0X (~1960 mm - bao trọn vùng vật cản thật ~6500..7350)
 #define ENC_SEAM_FILTER_START   8000L   // Bắt đầu vùng lọc nhiễu mối ghép bàn trước cua R500
-#define ENC_R500_ENTRY          9000L   // Điểm bắt đầu vào cua phải R500 -> TẮT CẢM BIẾN KHOẢNG CÁCH
+#define ENC_R500_ENTRY          9000L   // Điểm bắt đầu giảm tốc đồng nhất chuẩn bị vào cua phải R500
+#define ENC_R500_DETECT_NOMINAL 9950L   // Mốc xung danh định khi bộ ước lượng độ cong chốt cua R500 (đồng bộ điểm 1)
+#define ENC_R500_OFFSET_MIN     -400L   // Giới hạn bù âm tối đa nếu đặt xe nhích lên trước (~-10 cm)
+#define ENC_R500_OFFSET_MAX     650L    // Giới hạn bù dương tối đa nếu đặt xe lùi sau / trượt bánh đề pa (~+16 cm)
 #define ENC_R500_CORE_START     10000L  // Điểm bắt đầu khóa trần nhả lái giữ cung tròn R500
-#define ENC_R500_ACCEL_START    11200L  // Điểm bắt đầu cho phép tăng tốc dần trong cua R500 (khi |e2| ổn định)
-#define ENC_R500_CORE_END       15900L  // Điểm bắt đầu giảm dần góc bù nền để thoát cua R500
-#define ENC_R500_EXIT           16700L  // Điểm thoát hoàn toàn cua R500 ra đoạn thẳng ngắn (~4200 mm)
+#define ENC_R500_ACCEL_START    14800L  // Chỉ cho phép tăng tốc gần cửa thoát cua R500 (tránh mất bám bánh trước giữa cua!)
+#define ENC_R500_CORE_END       16300L  // Điểm bắt đầu giảm dần góc bù nền để thoát cua R500
+#define ENC_R500_EXIT           16950L  // Điểm thoát hoàn toàn cua R500 ra đoạn thẳng ngắn (~4260 mm)
 #define ENC_FORK_WIN_START      17000L  // Cửa sổ bắt đầu cho phép nhận diện Ngã 3 (~4270 mm)
+#define ENC_FORK_DETECT_NOMINAL 18000L  // Mốc xung danh định khi chạm Ngã 3 (đồng bộ điểm 2 cho R800 & phanh đích)
 #define ENC_FORK_WIN_END        19600L  // Cửa sổ kết thúc nhận diện Ngã 3 (~4925 mm)
 #define ENC_R800_ACCEL_START    20500L  // Điểm bắt đầu cho phép tăng tốc dần nửa sau cua R800 thoát ra đường thẳng cuối
 #define ENC_R800_END            22800L  // Điểm kết thúc cua R800 chuyển vào đoạn thẳng đích (~6230 mm)
@@ -85,7 +89,7 @@ extern const int   ADC_MAX_CAL[8];
 
 #define TOF_OFFSET_MM           -56     // Offset hiệu chuẩn tĩnh (-56mm theo mục 5.4.6 báo cáo)
 #define OBS_MIN_MM_DEFAULT      320     // Cận dưới lọc nhiễu vật cản (loại bỏ giá trị rác gần như 219mm)
-#define OBS_MAX_MM_DEFAULT      680     // Cận trên ngưỡng phát hiện vật cản nhánh gần (~475mm)
+#define OBS_MAX_MM_DEFAULT      750     // Cận trên ngưỡng phát hiện vật cản nhánh gần (bao trọn cụm đo thực tế ~580..700mm)
 #define OBS_MIN_HITS            2       // Yêu cầu >= 2 mẫu hợp lệ LIÊN TIẾP trong dải [min..max] để chống nhiễu 1 khung hình
 #define OBS_MAX_JUMP_MM         120     // Độ nhảy tối đa cho phép giữa 2 mẫu liên tiếp trên vật cản thật (mm)
 
