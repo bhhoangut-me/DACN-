@@ -1,5 +1,5 @@
 # ROBOT DACN — Robot dò line và tránh vật cản trên ESP32
-
+<video controls src="test.mp4" title="Title"></video>
 ![ESP-IDF](https://img.shields.io/badge/ESP--IDF-C-E7352C)
 ![MCU](https://img.shields.io/badge/MCU-ESP32-000000)
 ![RTOS](https://img.shields.io/badge/FreeRTOS-dual--core-2E7D32)
