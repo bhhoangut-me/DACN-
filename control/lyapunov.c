@@ -11,10 +11,9 @@
 
 static const char *TAG = "LYAPUNOV";
 
-// Góc bù độ cong cân bằng thực đo cho cung tròn R500 (từ các lần chạy thực tế MAE_R5 = 4.58..5.23mm):
-// Khi bám đúng tâm R500 ở 0.85..0.90 m/s, Servo cân bằng ở ~63.5°..65.5° (tức gamma_ff = 24.5°..26.5°).
-// Kết hợp tích phân tự học chậm s_r500_ff_trim [-3.5°..+6.0°] để tự thích nghi theo pin & độ bám mặt sân.
-#define R500_GAMMA_FF_DEG       25.5f
+// Góc bù độ cong cân bằng thực đo cho cung tròn R500 (bánh sau mới bám khỏe -> cân bằng ~62.5°..63°, gamma_ff ~ 27.2°).
+// Kết hợp tích phân tự học chậm s_r500_ff_trim [-1.5°..+6.0°] để tự thích nghi theo pin & độ bám mặt sân.
+#define R500_GAMMA_FF_DEG       27.2f
 
 int   trackStage        = 1;
 bool  inR500Curve       = false;
@@ -137,12 +136,12 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
         trackStage         = 3; // Đoạn 3: Đoạn thẳng ngắn, Ngã 3 & Cua R800
         inR500Curve        = false;
         s_r500_curve_blend = 0.0f;
-    } else if (enc_sync < ENC_FINAL_SLOWDOWN) {
-        trackStage         = 4; // Đoạn 4: Đường thẳng cuối
-        inR500Curve        = false;
-        s_r500_curve_blend = 0.0f;
     } else {
-        trackStage         = 5; // Đoạn 5: Giảm tốc cuối bài chờ dừng tức khắc khi hết line
+        // Sau đoạn R800 (enc_sync >= ENC_R800_END): kích Đoạn 5 (phanh về đích) theo khoảng cách thực từ Ngã 3
+        // (khắc phục hoàn toàn lệch mốc khi SyncOff âm như -216 làm vạch đích nằm ở enc_sync=26570!)
+        bool in_final_slowdown = (enc_sync >= ENC_FINAL_SLOWDOWN) ||
+                                 (forkAlreadyPassed && ((distanceMm - forkDetectedAtMm) >= FINAL_SLOWDOWN_AFTER_FORK_MM));
+        trackStage         = in_final_slowdown ? 5 : 4;
         inR500Curve        = false;
         s_r500_curve_blend = 0.0f;
     }
@@ -260,7 +259,7 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
         } else {
             // KHI BẮT ĐƯỢC TOÀN TRẮNG:
             if (is_running) {
-                if (enc_sync >= ENC_INSTANT_STOP_ARM) {
+                if (enc_sync >= ENC_INSTANT_STOP_ARM || trackStage == 5) {
                     if (out_should_stop != NULL)             *out_should_stop = true;
                     if (out_instant_precision_brake != NULL) *out_instant_precision_brake = true;
                     return;
@@ -297,25 +296,32 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
     //  3) Xe thực sự kéo phải bền bỉ (~50..90ms, tối đa +0.22/chu kỳ) thay vì dao động chớp nhoáng 20ms
     if (is_running && (trackStage == 2)) {
         if (!inR500Curve) {
+            bool early_curve_onset = (enc_pulses >= 9680L) && (actualSpeedMS < 1.10f) &&
+                                     ((e2_mm > 1.8f && de2_dt_mms > 45.0f) ||
+                                      (e2_mm > -1.0f && de2_dt_mms > 110.0f));
             bool genuine_right_pull = !is_seam_reflection &&
                                       is_line_visible &&
                                       (enc_pulses >= 9550L) &&
                                       (actualSpeedMS < 1.35f) &&
-                                      (e2_mm > 4.0f) &&
-                                      ((currentServoDeg < 75.0f) || (e2_mm > 7.5f && de2_dt_mms > 20.0f));
+                                      (early_curve_onset ||
+                                       ((e2_mm > 4.0f) && ((currentServoDeg < 75.0f) || (e2_mm > 7.5f && de2_dt_mms > 20.0f))));
 
             if (genuine_right_pull) {
-                float step = clamp_f((e2_mm - 3.0f) * 0.030f, 0.10f, 0.22f);
+                // Từ 9680 trở đi (đã phanh xong, áp sát cửa cua R500): chốt cua cực nhanh (~20ms) để bật đủ FF 25.5° sớm!
+                float step = ((enc_pulses >= 9680L) && (actualSpeedMS < 1.10f))
+                             ? clamp_f((e2_mm + 2.5f) * 0.065f, 0.32f, 0.48f)
+                             : clamp_f((e2_mm - 3.0f) * 0.030f, 0.10f, 0.22f);
                 s_r500_curve_blend += step;
-            } else if (e2_mm < 2.2f || currentServoDeg > 82.0f || is_seam_reflection) {
+            } else if ((e2_mm < 1.5f && !(enc_pulses >= 9680L && de2_dt_mms > 90.0f)) ||
+                       currentServoDeg > 85.0f || is_seam_reflection) {
                 s_r500_curve_blend -= 0.25f;
             } else {
                 s_r500_curve_blend -= 0.05f;
             }
             s_r500_curve_blend = clamp_f(s_r500_curve_blend, 0.0f, 1.0f);
 
-            bool curve_locked   = (s_r500_curve_blend >= 0.85f);
-            bool backup_trigger = (enc_pulses >= 11100L);
+            bool curve_locked   = (s_r500_curve_blend >= 0.70f);
+            bool backup_trigger = (enc_pulses >= 10600L);
 
             if (curve_locked || backup_trigger) {
                 inR500Curve = true;
@@ -379,14 +385,27 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
     } else if (trackStage == 2) {
         // === ĐOẠN 2: VÙNG GIẢM TỐC VÀO CUA & CUA PHẢI R500 ===
         if (!inR500Curve) {
-            // Pha chờ chạm cua thật (đang phanh thẳng về 0.85 m/s):
-            float v_k3_scale  = clamp_f(v_eff / 1150.0f, 1.00f, 1.75f);
+            // Pha chờ chạm cua thật (đang ổn định ở 0.76 m/s trước mép cua):
+            // 1) Mớm Pre-Steer 0° -> 11.5° sang phải từ 9680..9880 (tự tắt nếu e2 <= -3.5mm) để kéo Peak R500 dưới 17mm
+            // 2) Từ 9500 khóa bẻ trái <= 94°; từ 9680 khóa <= 91° để mũi xe thẳng tắp vào cửa cua phải!
+            float v_k3_scale   = clamp_f(v_eff / 1150.0f, 1.00f, 1.75f);
+            float pre_steer_ff = 0.0f;
+            if ((enc_pulses >= 9680L) && (actualSpeedMS < 1.15f) && (e2_eff > -3.5f) && !is_seam_reflection) {
+                float pre_ratio = clamp_f((float)(enc_pulses - 9680L) / 200.0f, 0.0f, 1.0f);
+                pre_steer_ff    = 11.5f * pre_ratio;
+            }
             k2_stage_mult     = 0.95f + 0.35f * s_r500_curve_blend;
             k3_stage_mult     = 1.20f * v_k3_scale;
-            gamma_ff_deg      = R500_GAMMA_FF_DEG * s_r500_curve_blend;
+            gamma_ff_deg      = fmaxf(R500_GAMMA_FF_DEG * s_r500_curve_blend, pre_steer_ff);
             trim_deg          = s_straight_trim_deg * (1.0f - s_r500_curve_blend);
             min_servo_allowed = SERVO_STRAIGHT_DEG - servoMaxDelta; // 45.0°
-            max_servo_allowed = 104.0f;
+            if (enc_pulses >= 9680L) {
+                max_servo_allowed = 91.0f;
+            } else if (enc_pulses >= 9500L) {
+                max_servo_allowed = 94.0f;
+            } else {
+                max_servo_allowed = 104.0f;
+            }
         } else {
             // 1) Hệ số k2 mượt & chắc ngay từ 0mm (1.15 -> 2.00 thay vì vùng trơ 1.0 rồi bùng nổ 2.7x gây giật 45°!)
             float k2_max_extra = 0.50f * r500K2Boost;
@@ -395,33 +414,35 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
             // 2) Hệ số giảm chấn k3 ĐỐI XỨNG hoàn toàn cả chiều ra và chiều hồi về 0mm (dập tắt dao động tắt dần!)
             k3_stage_mult = r500K3Gain;
 
-            // 3) Tích phân tự chỉnh góc bù nền R500 theo độ bám thực tế (quanh điểm cân bằng thực đo 25.5° -> Servo 64.5°)
-            if (is_line_visible && !is_seam_reflection && (enc_sync <= ENC_R500_CORE_END) && (abs_e2 < 16.0f)) {
+            // 3) Tích phân tự chỉnh góc bù nền R500 (chỉ học sau 11500 khi đã qua quá độ cửa cua, sàn -1.5° chống tụt FF giữa cua!)
+            if (is_line_visible && !is_seam_reflection &&
+                (enc_sync >= 11500L) && (enc_sync <= ENC_R500_CORE_END) && (abs_e2 < 16.0f)) {
                 s_r500_ff_trim += (0.35f * e2_eff) * dt;
-                s_r500_ff_trim  = clamp_f(s_r500_ff_trim, -3.5f, 6.0f);
+                s_r500_ff_trim  = clamp_f(s_r500_ff_trim, -1.5f, 6.0f);
             }
             float base_ff = (R500_GAMMA_FF_DEG + s_r500_ff_trim) * s_r500_curve_blend;
 
             if (enc_sync <= ENC_R500_CORE_END) {
-                // LUÔN GIỮ BÙ ĐỘ CONG CUNG TRÒN R500 + MỞ DƯ ĐỊA NHẢ LÁI ĐỐI XỨNG (76°..88°) ĐỂ k3 HÃM ĐÚNG TÂM 0mm!
-                // Tuyệt đối KHÔNG cắt gamma_ff về 0° hay mở lái sang trái (>95°) giữa cua phải R500!
+                // LUÔN GIỮ BÙ ĐỘ CONG CUNG TRÒN R500 + MỞ DƯ ĐỊA NHẢ LÁI ĐỐI XỨNG (76°..86°) ĐỂ k3 HÃM ĐÚNG TÂM 0mm!
+                // Tuyệt đối KHÔNG bẻ lái sang trái (>90°) giữa cua phải R500 gây bật văng lại ra +28mm!
                 if (e2_eff >= -6.0f) {
                     gamma_ff_deg      = base_ff;
                     max_servo_allowed = 76.0f; // Vẫn rẽ phải 14°, đủ 11.5° dư địa nhả lái cho k3 hãm êm tại 0mm!
                 } else if (e2_eff >= -14.0f) {
                     float r           = (-e2_eff - 6.0f) / 8.0f; // 0.0 -> 1.0
-                    gamma_ff_deg      = fmaxf(base_ff - 5.0f * r, 18.0f);
-                    max_servo_allowed = 76.0f + 12.0f * r;       // 76.0° -> 88.0° (gần thẳng để thoát mép trong êm)
+                    gamma_ff_deg      = fmaxf(base_ff - 5.0f * r, 19.0f);
+                    max_servo_allowed = 76.0f + 10.0f * r;       // 76.0° -> 86.0° (thoát mép trong êm, không bẻ trái)
                 } else {
-                    gamma_ff_deg      = 16.0f;
-                    max_servo_allowed = 94.0f;
+                    gamma_ff_deg      = 18.0f;
+                    max_servo_allowed = 86.0f;
                 }
             } else {
                 float exit_ratio  = (float)(enc_sync - ENC_R500_CORE_END) / (float)(ENC_R500_EXIT - ENC_R500_CORE_END);
                 exit_ratio        = clamp_f(exit_ratio, 0.0f, 1.0f);
                 gamma_ff_deg      = base_ff * (1.0f - exit_ratio);
                 max_servo_allowed = 76.0f + 30.0f * exit_ratio; // 76° -> 106°
-                if (e2_eff < -8.0f) {
+                // Hễ xe có dấu hiệu cắt vào trong > 4.5mm ở cửa thoát R500 -> nhả hẳn FF = 0° để thẳng xe trước Ngã 3!
+                if (e2_eff < -4.5f) {
                     gamma_ff_deg      = 0.0f;
                     max_servo_allowed = 110.0f;
                 }
@@ -436,53 +457,71 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
 
         if (forkMaskActive) {
             if (!steer_left_at_fork) {
-                gamma_ff_deg      = 12.5f;
-                min_servo_allowed = 52.0f;
-                max_servo_allowed = 96.0f;
+                gamma_ff_deg      = 18.0f;
+                min_servo_allowed = 48.0f;
+                max_servo_allowed = 94.0f;
             } else {
-                gamma_ff_deg      = -12.5f;
-                min_servo_allowed = 84.0f;
-                max_servo_allowed = 128.0f;
+                gamma_ff_deg      = -18.0f;
+                min_servo_allowed = 86.0f;
+                max_servo_allowed = 132.0f;
             }
-        } else if (enc_sync < 17800L) {
+        } else if (enc_sync < 17800L && !forkAlreadyPassed) {
             // Vùng thoát R500 chuẩn bị vào Ngã 3: mở đủ góc lái phải (48°) nếu xe còn hơi văng từ R500
             gamma_ff_deg      = 0.0f;
             min_servo_allowed = (e2_eff > 8.0f) ? 48.0f : 56.0f;
             max_servo_allowed = 108.0f;
         } else {
+            // Xác định điểm uốn đảo chiều chữ S R800 theo khoảng cách thực từ Ngã 3 (không bị lệch bởi SyncOff!):
+            // - Nhánh Trái (TRAI): bật sớm từ 500mm + bù 18.5° để kéo đỉnh chữ S gọn dưới 18mm
+            // - Nhánh Phải (PHAI): bật sớm từ 560mm + bù -18.5°
+            float dist_after_fork = distanceMm - forkDetectedAtMm;
             if (!steer_left_at_fork) {
-                if (enc_sync < 20400L && e2_eff > 2.0f) {
-                    gamma_ff_deg = 11.0f;
-                } else if (enc_sync >= 20500L && e2_eff < -2.0f) {
-                    gamma_ff_deg = -14.0f;
+                bool in_second_half = forkAlreadyPassed ? (dist_after_fork >= 560.0f) : (enc_sync >= 20250L);
+                if (!in_second_half && e2_eff > 2.0f) {
+                    gamma_ff_deg = 12.0f;
+                } else if (in_second_half && e2_eff < -0.5f) {
+                    gamma_ff_deg = -18.5f;
                 } else {
                     gamma_ff_deg = 0.0f;
                 }
-                min_servo_allowed = (e2_eff > 10.0f)  ? 46.0f  : 56.0f;
-                max_servo_allowed = (e2_eff < -10.0f) ? 132.0f : 120.0f;
+                min_servo_allowed = (e2_eff > 7.0f)  ? 46.0f  : 56.0f;
+                max_servo_allowed = (e2_eff < -7.0f) ? 132.0f : 120.0f;
             } else {
-                if (enc_sync < 20400L && e2_eff < -2.0f) {
-                    gamma_ff_deg = -11.0f;
-                } else if (enc_sync >= 20500L && e2_eff > 2.0f) {
-                    gamma_ff_deg = 14.0f;
+                bool in_second_half = forkAlreadyPassed ? (dist_after_fork >= 500.0f) : (enc_sync >= 19300L);
+                if (!in_second_half && e2_eff < -2.0f) {
+                    gamma_ff_deg = -12.0f;
+                } else if (in_second_half && e2_eff > 0.5f) {
+                    gamma_ff_deg = 18.5f;
                 } else {
                     gamma_ff_deg = 0.0f;
                 }
-                min_servo_allowed = (e2_eff > 10.0f)  ? 46.0f  : 58.0f;
-                max_servo_allowed = (e2_eff < -10.0f) ? 134.0f : 124.0f;
+                min_servo_allowed = (e2_eff > 7.0f)  ? 46.0f  : 58.0f;
+                max_servo_allowed = (e2_eff < -7.0f) ? 134.0f : 124.0f;
             }
         }
     } else {
-        // === ĐOẠN 4 & 5: ĐƯỜNG THẲNG CUỐI & VÙNG GIẢM TỐC VỀ ĐÍCH ===
-        float v_k2_scale  = 1500.0f / fmaxf(v_eff, 1500.0f);
-        float v_k3_scale  = clamp_f(v_eff / 1150.0f, 1.00f, 1.85f);
-        k2_stage_mult     = 1.00f * v_k2_scale;
-        k3_stage_mult     = 1.15f * v_k3_scale;
-        gamma_ff_deg      = 0.0f;
-        trim_deg          = s_straight_trim_deg;
+        // === ĐOẠN 4 & 5: ĐƯỜNG THẲNG CUỐI & VÙNG RÀ VỀ ĐÍCH (0.26 .. 0.50 m/s) ===
+        float v_k2_scale    = 1500.0f / fmaxf(v_eff, 1500.0f);
+        // Ở tốc độ thấp (0.26..0.55 m/s), giảm mạnh k3 theo vận tốc thực để không khuếch đại nhiễu de2/dt gây lắc Servo!
+        float v_k3_scale    = clamp_f(actualSpeedMmS / 1000.0f, 0.30f, 1.85f);
+        // Khi bám thẳng (<=6mm): giữ v_k2_scale êm; khi lệch lớn (>=12mm): tăng mượt lên 1.35 để kéo về tâm dứt khoát
+        float recover_blend = clamp_f((abs_e2 - 6.0f) / 6.0f, 0.0f, 1.0f);
+        k2_stage_mult       = (1.0f - recover_blend) * v_k2_scale + recover_blend * 1.35f;
+        k3_stage_mult       = 1.00f * v_k3_scale;
+        gamma_ff_deg        = 0.0f;
+        trim_deg            = s_straight_trim_deg;
 
-        // Trong 1000 xung đầu sau R800 (22800..23800), nếu xe còn lệch > 7mm thì mở rộng biên độ kéo thẳng về tâm nhanh
-        float st4_delta   = (enc_sync < (ENC_R800_END + 1000L) && abs_e2 > 7.0f) ? 30.0f : 14.0f;
+        // Mở biên độ lái theo đúng |e2| (KHÔNG mở theo e3 ở tốc độ chậm vì e3 dễ nhiễu gây giật 66°<->114°!)
+        float st4_delta;
+        if (abs_e2 > 10.0f) {
+            st4_delta = 30.0f; // Kéo hồi dứt khoát nếu thoát R800 còn lệch lớn > 10mm
+        } else if (abs_e2 > 5.5f) {
+            st4_delta = 18.0f; // Kéo êm về tâm khi lệch trung bình 5.5..10mm
+        } else if (trackStage == 5 || actualSpeedMS < 0.65f) {
+            st4_delta = 8.0f;  // Đoạn rà thẳng cuối (0.26..0.55 m/s): khóa gọn +-8° (82°..98°) -> triệt sạch lắc đầu!
+        } else {
+            st4_delta = 14.0f;
+        }
         min_servo_allowed = SERVO_STRAIGHT_DEG - st4_delta;
         max_servo_allowed = SERVO_STRAIGHT_DEG + st4_delta;
     }
@@ -504,6 +543,14 @@ void lyapunov_update_controller(float dt, long enc_pulses, bool is_running,
 
     float target_servo_deg = SERVO_STRAIGHT_DEG - lyapunovCorrDeg;
     target_servo_deg       = clamp_f(target_servo_deg, min_servo_allowed, max_servo_allowed);
+
+    // Giới hạn tốc độ xoay Servo dịu (<= 2.5°/10ms) khi đang rà thẳng chậm ở đoạn cuối -> xe trôi êm như đường ray!
+    if (is_running && (trackStage >= 4) && (abs_e2 <= 5.5f) && (actualSpeedMS < 0.65f)) {
+        float diff = target_servo_deg - currentServoDeg;
+        if (diff >  2.5f) target_servo_deg = currentServoDeg + 2.5f;
+        if (diff < -2.5f) target_servo_deg = currentServoDeg - 2.5f;
+    }
+
     lyapunovCorrDeg        = SERVO_STRAIGHT_DEG - target_servo_deg;
 
     if (is_running) {

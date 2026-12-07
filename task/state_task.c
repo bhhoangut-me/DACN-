@@ -78,19 +78,45 @@ void state_task_stop_robot(bool instant_precision_brake)
         robot_config_record_sample(elapsed_ms, total_p, actualSpeedMS, lineAdc,
                                    currentServoDeg, e2_mm, e3_rad, currentDistMm);
 
-        // Nếu dừng ở vạch kết thúc line: kích xung ngược tỉ lệ theo tốc độ thực tế (bù sụt áp pin & đổi V_cuoi) rồi khóa cứng cầu H
-        if (instant_precision_brake && actualSpeedMS > 0.15f) {
-            int plug_ms = (int)roundf((actualSpeedMS / 0.50f) * 18.0f);
-            if (plug_ms < 10) plug_ms = 10;
-            if (plug_ms > 28) plug_ms = 28;
-            jgb37_motor_set_pwm(-155);
-            vTaskDelay(pdMS_TO_TICKS(plug_ms));
-        }
-        jgb37_motor_brake_hard();
-        vTaskDelay(pdMS_TO_TICKS(180)); // Giữ khóa cứng hai cực động cơ 180ms để đứng yên hoàn toàn tại đích
+        // Phanh ngược vòng kín theo Encoder X4 (Closed-Loop Active Plugging) khi kết thúc vạch line:
+        // Giữ xung ngược mạnh (-195 PWM) và đo nhịp bánh xe mỗi 5ms cho tới đúng khoảnh khắc bánh ngừng quay tiến
+        // (dp <= 0 hoặc <= 1 xung/5ms sau >=20ms) rồi ngắt ngay PWM = 0 -> đỗ chết tại vạch, KHÔNG lố & KHÔNG giật lùi!
+        // (KHÔNG gọi jgb37_motor_brake_hard() vì trên mạch Opto của xe, brake_hard (255,255) đẩy xe chạy tới ~1.7m/s!)
+        int  brake_ms     = 0;
+        long brake_pulses = 0;
+        if (instant_precision_brake && actualSpeedMS > 0.08f) {
+            long p_start = encoderPulses;
+            long p_prev  = p_start;
+            if (labs(p_start) > 100L) {
+                long fwd_sign      = (p_start >= 0L) ? 1L : -1L;
+                long dp_init_limit = (long)ceilf((actualSpeedMS * 5.0f) / (WHEEL_CIRCUM_MM / PULSES_PER_WHEEL_REV)) + 4L;
 
-        ESP_LOGI(TAG, "STOP Robot (Precision=%s): elapsed=%lu ms, totalPulses=%lu, samples=%d, branch=%s",
+                jgb37_motor_set_pwm(-195);
+                while (brake_ms < 140) {
+                    vTaskDelay(pdMS_TO_TICKS(5));
+                    brake_ms += 5;
+                    long p_now = encoderPulses;
+                    long dp    = (p_now - p_prev) * fwd_sign;
+                    p_prev     = p_now;
+
+                    // Dừng ngay khi bánh hết trớn tiến (dp <= 0), khựng hẳn (<=1 xung/5ms), hoặc tự ngắt an toàn nếu tăng tốc bất thường
+                    if (dp <= 0L || (brake_ms >= 20 && dp <= 1L) || (dp > dp_init_limit)) {
+                        break;
+                    }
+                }
+                brake_pulses = (p_prev - p_start) * fwd_sign;
+            } else {
+                // Dự phòng nếu encoder chiều có dấu không khả dụng
+                jgb37_motor_set_pwm(-180);
+                vTaskDelay(pdMS_TO_TICKS(35));
+                brake_ms = 35;
+            }
+        }
+        jgb37_motor_set_pwm(0);
+
+        ESP_LOGI(TAG, "STOP Robot (Precision=%s, brake=%dms/%ldp): elapsed=%lu ms, totalPulses=%lu, samples=%d, branch=%s",
                  instant_precision_brake ? "YES" : "NO",
+                 brake_ms, brake_pulses,
                  (unsigned long)elapsed_ms, (unsigned long)total_p, logCount,
                  selectLeftBranch ? "TRAI" : "PHAI");
     }

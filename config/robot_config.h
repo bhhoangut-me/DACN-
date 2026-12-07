@@ -35,7 +35,8 @@ extern "C" {
 
 #define KP_MOTOR_DEFAULT        0.2089f     // Hệ số tỉ lệ PI động cơ
 #define KI_MOTOR_DEFAULT        1.4412f     // Hệ số tích phân PI động cơ
-#define ACCEL_RAMP_MS2          2.0f        // Gia tốc tăng tốc mượt trên đường thẳng (2.0 m/s^2)
+#define ACCEL_RAMP_MS2          2.0f        // Gia tốc tăng tốc mượt trên đường thẳng đầu (2.0 m/s^2)
+#define STAGE4_ACCEL_RAMP_MS2   4.8f        // Gia tốc bứt tốc nhanh riêng cho đường thẳng cuối sau R800 (4.8 m/s^2)
 #define CURVE_ACCEL_RAMP_MS2    0.75f       // Gia tốc tăng tốc êm trong cua (giữ tải bánh lái trước N2)
 
 #ifndef M_PI_F
@@ -48,21 +49,24 @@ extern "C" {
 #define ENC_TOF_SCAN_START      5500L   // Bắt đầu bật cảm biến VL53L0X (~1380 mm - cửa sổ hẹp bám sát vùng vật cản)
 #define ENC_TOF_SCAN_END        7800L   // Tắt cảm biến VL53L0X (~1960 mm - bao trọn vùng vật cản thật ~6500..7350)
 #define ENC_SEAM_FILTER_START   8000L   // Bắt đầu vùng lọc nhiễu mối ghép bàn trước cua R500
-#define ENC_R500_ENTRY          9000L   // Điểm bắt đầu giảm tốc đồng nhất chuẩn bị vào cua phải R500
+#define ENC_R500_ENTRY          8700L   // Điểm bắt đầu giảm tốc sớm hơn ~7.5cm chuẩn bị vào cua phải R500 (giữ Peak < 20mm)
 #define ENC_R500_DETECT_NOMINAL 9950L   // Mốc xung danh định khi bộ ước lượng độ cong chốt cua R500 (đồng bộ điểm 1)
 #define ENC_R500_OFFSET_MIN     -400L   // Giới hạn bù âm tối đa nếu đặt xe nhích lên trước (~-10 cm)
 #define ENC_R500_OFFSET_MAX     650L    // Giới hạn bù dương tối đa nếu đặt xe lùi sau / trượt bánh đề pa (~+16 cm)
 #define ENC_R500_CORE_START     10000L  // Điểm bắt đầu khóa trần nhả lái giữ cung tròn R500
 #define ENC_R500_ACCEL_START    14800L  // Chỉ cho phép tăng tốc gần cửa thoát cua R500 (tránh mất bám bánh trước giữa cua!)
-#define ENC_R500_CORE_END       16300L  // Điểm bắt đầu giảm dần góc bù nền để thoát cua R500
-#define ENC_R500_EXIT           16950L  // Điểm thoát hoàn toàn cua R500 ra đoạn thẳng ngắn (~4260 mm)
+#define ENC_R500_CORE_END       15850L  // Bắt đầu nhả dần bù nền R500 khớp điểm hết cua thực tế (~16100, tránh kéo lệch -24mm!)
+#define ENC_R500_EXIT           16450L  // Nhả hoàn toàn R500 ra đoạn thẳng ngắn để thẳng xe về 0mm trước Ngã 3 (~17200)
 #define ENC_FORK_WIN_START      17000L  // Cửa sổ bắt đầu cho phép nhận diện Ngã 3 (~4270 mm)
 #define ENC_FORK_DETECT_NOMINAL 18000L  // Mốc xung danh định khi chạm Ngã 3 (đồng bộ điểm 2 cho R800 & phanh đích)
 #define ENC_FORK_WIN_END        19600L  // Cửa sổ kết thúc nhận diện Ngã 3 (~4925 mm)
 #define ENC_R800_ACCEL_START    20500L  // Điểm bắt đầu cho phép tăng tốc dần nửa sau cua R800 thoát ra đường thẳng cuối
-#define ENC_R800_END            22800L  // Điểm kết thúc cua R800 chuyển vào đoạn thẳng đích (~6230 mm)
-#define ENC_FINAL_SLOWDOWN      26300L  // Điểm bắt đầu giảm tốc nhẹ chờ bắt vạch kết thúc line
-#define ENC_INSTANT_STOP_ARM    25000L  // Từ mốc này trở đi, hễ 8 mắt toàn trắng là phanh dừng tức khắc (+-5mm)
+#define ENC_R800_END                    22800L  // Điểm kết thúc cua R800 chuyển vào đoạn thẳng đích (~6230 mm)
+#define ENC_FINAL_SLOWDOWN              24200L  // Dự phòng phanh giảm tốc theo enc_sync nếu không qua Ngã 3
+#define ENC_FINAL_CRAWL                 25000L  // Dự phòng rà đích theo enc_sync
+#define FINAL_SLOWDOWN_AFTER_FORK_MM    1720.0f // Mốc phanh chính xác đo từ Ngã 3 (~35..45cm trước vạch đích thực tế ~2334..2447mm!)
+#define FINAL_CRAWL_AFTER_FORK_MM       1920.0f // 17..28cm cuối trước đích: rà ổn định <=0.42 m/s để dừng đúng vạch
+#define ENC_INSTANT_STOP_ARM            25000L  // Từ mốc này trở đi, hễ 8 mắt toàn trắng là phanh dừng tức khắc (+-5mm)
 
 // =========================================================================
 // 4. CHUẨN HÓA 8 MẮT TCRT5000 & LỌC TÍN HIỆU
@@ -119,13 +123,17 @@ extern float maxRunTimeSec;     // Thời gian chạy tối đa bảo vệ xe (1
 extern float pulsesPerWheelRev; // Số xung encoder trên 1 vòng bánh xe (1000.0f)
 extern float mmPerPulse;        // Quãng đường đi được trên 1 xung encoder (mm)
 
-// Các mức vận tốc xe (m/s) theo phân đoạn sa bàn (Slow in, Fast out)
+// Các mức vận tốc xe (m/s) & gia tốc (m/s^2) theo phân đoạn sa bàn (Slow in, Fast out)
 extern float targetSpeedMS;     // Vận tốc đường thẳng mục tiêu (2.10 m/s)
-extern float r500SpeedMS;       // Vận tốc vào cua tròn R500 (0.90 m/s)
-extern float r500ExitSpeedMS;   // Vận tốc tăng dần thoát cua R500 (1.35 m/s)
+extern float r500EntrySpeedMS;  // Vận tốc riêng ~20cm cửa cua R500 (0.76 m/s - giữ Peak < 20mm)
+extern float r500SpeedMS;       // Vận tốc giữa cua tròn R500 (0.85 m/s)
+extern float r500ExitSpeedMS;   // Vận tốc tăng dần thoát cua R500 (1.20 m/s)
 extern float r800SpeedMS;       // Vận tốc qua Ngã 3 & vào cua R800 (0.85 m/s)
 extern float r800ExitSpeedMS;   // Vận tốc tăng dần thoát cua R800 (1.30 m/s)
-extern float endSlowSpeedMS;    // Vận tốc giảm tốc đoạn cuối sau 26300 xung (0.50 m/s)
+extern float endSlowSpeedMS;    // Vận tốc đoạn cuối sau R800 (0.50 m/s)
+extern float endCrawlSpeedMS;   // Vận tốc rà sát vạch đích ~25cm cuối (0.26 m/s)
+extern float straightAccelMS2;  // Gia tốc tăng tốc trên đường thẳng (mặc định 2.00 m/s^2)
+extern float curveAccelMS2;     // Gia tốc tăng tốc êm trong cua R500/R800 (mặc định 0.75 m/s^2)
 
 // Bộ thông số Lyapunov cơ sở & Gain riêng cho R500, R800
 extern float k2_lyapunov;       // Hệ số kéo tâm e2 cơ sở (0.000075)

@@ -73,16 +73,21 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
     }
 
     // 1. Chọn vận tốc mục tiêu (m/s) theo từng phân đoạn sa bàn (nguyên lý Slow in, Fast out):
-    if (enc_pulses >= ENC_FINAL_SLOWDOWN) {
-        // Đoạn 5: Sau 26300 xung -> Giảm tốc về tốc độ chậm chờ bắt điểm kết thúc line (+-5mm)
-        activeTargetSpeedMS = endSlowSpeedMS;
+    if (trackStage == 5 || enc_pulses >= ENC_FINAL_SLOWDOWN) {
+        // Đoạn 5 (vùng rà đích): ~25..30cm cuối hạ xuống rà siêu êm <= endCrawlSpeedMS (0.26 m/s)
+        bool in_crawl = (enc_pulses >= ENC_FINAL_CRAWL) ||
+                        (forkAlreadyPassed && ((distanceMm - forkDetectedAtMm) >= FINAL_CRAWL_AFTER_FORK_MM));
+        activeTargetSpeedMS = in_crawl ? fminf(endSlowSpeedMS, endCrawlSpeedMS) : endSlowSpeedMS;
     } else if (trackStage == 2) {
-        // Đoạn 2: Cua phải R500
-        if (!inR500Curve || enc_pulses < ENC_R500_ACCEL_START) {
-            // Pha 1 (đang giảm tốc trước cua hoặc đầu cua < 11200): Giữ tốc độ vào cua thấp để bánh lái trước bám chắc
+        // Đoạn 2: Cua phải R500 (hạ nhẹ riêng ~20cm cửa cua xuống <= r500EntrySpeedMS, giữa cua chạy đủ r500SpeedMS)
+        if (!inR500Curve || enc_pulses < 10800L) {
+            // Pha cửa cua (< 10800): Chạy tốc độ cửa cua r500EntrySpeedMS (0.76 m/s, chỉnh trên Web)
+            activeTargetSpeedMS = fminf(r500SpeedMS, r500EntrySpeedMS);
+        } else if (enc_pulses < ENC_R500_ACCEL_START) {
+            // Pha giữa cung tròn (10800..14800): Chạy đủ tốc độ đặt r500SpeedMS (0.85 m/s, chỉnh tự do trên Web)
             activeTargetSpeedMS = r500SpeedMS;
         } else {
-            // Pha 2 (11200..16700): Đã ôm ổn định cung tròn -> Tăng tốc dần theo tiến độ & độ ổn định |e2|
+            // Pha thoát cua (14800..16450): Tăng tốc dần theo tiến độ & độ ổn định |e2|, |e3|
             float progress  = (float)(enc_pulses - ENC_R500_ACCEL_START)
                             / (float)(ENC_R500_EXIT - ENC_R500_ACCEL_START);
             progress        = clamp_f(progress, 0.0f, 1.0f);
@@ -93,10 +98,10 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
     } else if (trackStage == 3) {
         // Đoạn 3: Ngã 3 & Cua chữ S R800
         if (forkMaskActive) {
-            // Đang trong vùng che mắt chuyển nhánh Ngã 3 -> Giữ tốc độ an toàn
-            activeTargetSpeedMS = fminf(r800SpeedMS, 0.84f);
+            // Đang trong vùng che mắt chuyển nhánh Ngã 3 (240mm) -> Hạ nhẹ xuống <= 0.72 m/s để kéo sát nhánh không bị văng -25mm
+            activeTargetSpeedMS = fminf(r800SpeedMS, 0.72f);
         } else if (enc_pulses >= ENC_R800_ACCEL_START) {
-            // Nửa sau chữ S R800 (20500..22800): Tăng tốc dần thoát cua lao ra đường thẳng cuối
+            // Nửa sau chữ S R800 (20500..22800): Tăng tốc dần thoát cua mượt
             float progress  = (float)(enc_pulses - ENC_R800_ACCEL_START)
                             / (float)(ENC_R800_END - ENC_R800_ACCEL_START);
             progress        = clamp_f(progress, 0.0f, 1.0f);
@@ -106,8 +111,12 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
         } else {
             activeTargetSpeedMS = r800SpeedMS;
         }
+    } else if (trackStage == 4) {
+        // Đoạn 4 (sau khi thoát R800): KHÔNG tăng tốc lên 2.0 m/s nữa!
+        // Hạ thẳng về vận tốc cuối (endSlowSpeedMS = 0.50 m/s) để đi cực thẳng và chuẩn bị dừng đúng vạch đích
+        activeTargetSpeedMS = endSlowSpeedMS;
     } else {
-        // Đoạn 1 (Thẳng đầu) & Đoạn 4 (Thẳng cuối): Chạy tốc độ đường thẳng
+        // Đoạn 1 (Thẳng đầu): Chạy tốc độ đường thẳng (2.00 m/s)
         activeTargetSpeedMS = targetSpeedMS;
     }
 
@@ -124,10 +133,10 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
         }
     }
 
-    // 2. Tạo quỹ đạo tăng tốc mượt (Smooth Ramp):
-    //    - Trong cua dùng gia tốc êm CURVE_ACCEL_RAMP_MS2 (0.75 m/s^2) để giữ tải N2 bánh lái trước
-    //    - Trên đường thẳng dùng gia tốc mạnh ACCEL_RAMP_MS2 (2.0 m/s^2)
-    float accel_ramp = (trackStage == 2 || trackStage == 3) ? CURVE_ACCEL_RAMP_MS2 : ACCEL_RAMP_MS2;
+    // 2. Tạo quỹ đạo tăng tốc mượt (Smooth Ramp - chỉnh trực tiếp từ Web Dashboard):
+    //    - Trong cua (Đoạn 2 & 3) dùng curveAccelMS2 (mặc định 0.75 m/s^2)
+    //    - Đường thẳng (Đoạn 1 & 4) dùng straightAccelMS2 (mặc định 2.00 m/s^2)
+    float accel_ramp = (trackStage == 2 || trackStage == 3) ? curveAccelMS2 : straightAccelMS2;
     if (cmdSpeedMS < activeTargetSpeedMS) {
         cmdSpeedMS += accel_ramp * dt;
         if (cmdSpeedMS > activeTargetSpeedMS) {
@@ -155,17 +164,27 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
 
     int pwm_out = (int)roundf(pwm_ff + pwm_p + motorIntegral);
 
-    // 6. Hãm trớn chủ động ĐỒNG NHẤT tại điểm chuyển tiếp giảm tốc (không phụ thuộc |e2| để quãng phanh vào R500 luôn y hệt nhau):
-    bool entering_r500_fast  = (trackStage == 2) && (enc_pulses < 9800L) && (actualSpeedMS > (r500SpeedMS + 0.10f));
-    bool entering_final_fast = (enc_pulses >= ENC_FINAL_SLOWDOWN) && (enc_pulses < 26800L) && (actualSpeedMS > (endSlowSpeedMS + 0.06f));
+    // 6. Hãm trớn chủ động tại điểm chuyển tiếp giảm tốc:
+    //    - Đoạn vào R500: giữ chắc cửa cua <= 0.76 m/s (chặn nhịp PI đẩy vọt ngược ngay sát mép cua!)
+    //    - Đoạn 4 & 5 về đích: cắt thẳng PWM = 0 (KHÔNG gọi brake_hard vì trên mạch Opto của xe, brake_hard đẩy ~1.72 m/s!).
+    float v_r500_entry = fminf(r500SpeedMS, r500EntrySpeedMS);
+    if ((trackStage == 2) && (!inR500Curve || enc_pulses < 10800L) &&
+        (actualSpeedMS > (v_r500_entry + 0.03f)) && (motorIntegral > 0.0f)) {
+        motorIntegral = 0.0f;
+    }
+
+    bool entering_r500_fast  = (trackStage == 2) && (!inR500Curve || enc_pulses < 10500L) &&
+                               (actualSpeedMS > (v_r500_entry + 0.06f));
+    bool entering_final_fast = (trackStage == 4 || trackStage == 5 || enc_pulses >= ENC_FINAL_SLOWDOWN) &&
+                               (actualSpeedMS > (activeTargetSpeedMS + 0.10f));
 
     if (entering_r500_fast) {
         motorIntegral = 0.0f;
-        // Giảm tốc êm hai bậc (thay vì cắt thẳng PWM=0 làm giật đuôi xe ở 2.1m/s!)
-        pwm_out       = (actualSpeedMS > (r500SpeedMS + 0.35f)) ? 12 : 28;
+        // Giảm tốc nhanh & êm hai bậc từ 2.05 về đúng v_r500_entry (0.76 m/s) trước cửa cua R500
+        pwm_out       = (actualSpeedMS > (v_r500_entry + 0.30f)) ? 8 : 20;
     } else if (entering_final_fast) {
         motorIntegral = 0.0f;
-        pwm_out       = 10; // Nhả trớn nhanh về endSlowSpeedMS ngay mốc giảm tốc cuối
+        pwm_out       = 0; // Ngắt hoàn toàn động cơ (0,0) để giảm tốc cực nhanh về đúng tốc độ rà đích
     }
 
     // Xuất tối đa dải PWM 8-bit phần cứng (0..255), không giới hạn trần PWM

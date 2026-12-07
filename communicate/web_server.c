@@ -46,7 +46,8 @@ static esp_err_t send_json_response(httpd_req_t *req)
         "{\"run\":%s,\"manual\":%s,\"time\":%.1f,\"stg\":%d,"
         "\"dist\":%.1f,\"pulses\":%ld,\"lcnt\":%d,"
         "\"ms\":%.3f,\"vcmd\":%.2f,\"mrpm\":%.0f,\"mref\":%.0f,\"cpwm\":%d,"
-        "\"vstr\":%.2f,\"vr500\":%.2f,\"vr5out\":%.2f,\"vr800\":%.2f,\"vr8out\":%.2f,\"vend\":%.2f,"
+        "\"vstr\":%.2f,\"vr5in\":%.2f,\"vr500\":%.2f,\"vr5out\":%.2f,\"vr800\":%.2f,\"vr8out\":%.2f,\"vend\":%.2f,\"vcrawl\":%.2f,"
+        "\"accstr\":%.2f,\"acccur\":%.2f,"
         "\"sdeg\":%.1f,\"e2\":%.2f,\"e3d\":%.2f,"
         "\"k2\":%.6f,\"k3\":%.2f,\"mask\":%.0f,"
         "\"r5k2\":%.2f,\"r5k3\":%.2f,\"r8k2\":%.2f,\"r8k3\":%.2f,"
@@ -55,7 +56,8 @@ static esp_err_t send_json_response(httpd_req_t *req)
         isRunning ? "true" : "false", isManualMode ? "true" : "false", elapsed, trackStage,
         distanceMm, total_p, logCount,
         actualSpeedMS, isRunning ? cmdSpeedMS : targetSpeedMS, motorRpm, motorRpmRef, currentPwm,
-        targetSpeedMS, r500SpeedMS, r500ExitSpeedMS, r800SpeedMS, r800ExitSpeedMS, endSlowSpeedMS,
+        targetSpeedMS, r500EntrySpeedMS, r500SpeedMS, r500ExitSpeedMS, r800SpeedMS, r800ExitSpeedMS, endSlowSpeedMS, endCrawlSpeedMS,
+        straightAccelMS2, curveAccelMS2,
         (isRunning || isManualMode) ? currentServoDeg : preview_servo, e2_mm, e3_rad * (180.0f / M_PI_F),
         k2_lyapunov, k3_damping, maskForkDistMm,
         r500K2Boost, r500K3Gain, r800K2Boost, r800K3Gain,
@@ -139,12 +141,15 @@ static esp_err_t handle_reset_enc(httpd_req_t *req)
 
 static esp_err_t handle_set(httpd_req_t *req)
 {
-    char query[320] = {0};
+    char query[512] = {0};
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         char param[64];
 
         if (httpd_query_key_value(query, "vstr", param, sizeof(param)) == ESP_OK) {
             targetSpeedMS = clamp_val(strtof(param, NULL), 0.30f, 2.60f);
+        }
+        if (httpd_query_key_value(query, "vr5in", param, sizeof(param)) == ESP_OK) {
+            r500EntrySpeedMS = clamp_val(strtof(param, NULL), 0.30f, 1.80f);
         }
         if (httpd_query_key_value(query, "vr500", param, sizeof(param)) == ESP_OK) {
             r500SpeedMS = clamp_val(strtof(param, NULL), 0.30f, 1.80f);
@@ -160,6 +165,15 @@ static esp_err_t handle_set(httpd_req_t *req)
         }
         if (httpd_query_key_value(query, "vend", param, sizeof(param)) == ESP_OK) {
             endSlowSpeedMS = clamp_val(strtof(param, NULL), 0.20f, 1.20f);
+        }
+        if (httpd_query_key_value(query, "vcrawl", param, sizeof(param)) == ESP_OK) {
+            endCrawlSpeedMS = clamp_val(strtof(param, NULL), 0.15f, 0.80f);
+        }
+        if (httpd_query_key_value(query, "accstr", param, sizeof(param)) == ESP_OK) {
+            straightAccelMS2 = clamp_val(strtof(param, NULL), 0.30f, 8.00f);
+        }
+        if (httpd_query_key_value(query, "acccur", param, sizeof(param)) == ESP_OK) {
+            curveAccelMS2 = clamp_val(strtof(param, NULL), 0.15f, 4.00f);
         }
         if (httpd_query_key_value(query, "k2", param, sizeof(param)) == ESP_OK) {
             k2_lyapunov = strtof(param, NULL);
@@ -223,10 +237,11 @@ static esp_err_t handle_export_txt(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"Du_lieu_thuc_nghiem_robot.txt\"");
 
     // Dòng 1: Ghi lại toàn bộ điều kiện đầu vào lúc thử nghiệm
-    char cond_line[520];
+    char cond_line[600];
     snprintf(cond_line, sizeof(cond_line),
-             "# Dieu kien: V_thang=%.2fm/s | V_R500=%.2f->%.2fm/s | V_R800=%.2f->%.2fm/s | V_cuoi=%.2fm/s | PI(Kp=%.4f,Ki=%.4f) | k2=%.6f | k3=%.2f | R500(BoostK2=%.2f,GainK3=%.2f,SyncOff=%+ld) | R800(BoostK2=%.2f,GainK3=%.2f) | ToF_Win=%ld..%ld | VatCan=%d..%dmm(Hit=%d/%d->%s)\r\n",
-             targetSpeedMS, r500SpeedMS, r500ExitSpeedMS, r800SpeedMS, r800ExitSpeedMS, endSlowSpeedMS,
+             "# Dieu kien: V_thang=%.2fm/s | V_R500=%.2f/%.2f->%.2fm/s | V_R800=%.2f->%.2fm/s | V_cuoi=%.2f->%.2fm/s | Acc(Str=%.2f,Cur=%.2f) | PI(Kp=%.4f,Ki=%.4f) | k2=%.6f | k3=%.2f | R500(BoostK2=%.2f,GainK3=%.2f,SyncOff=%+ld) | R800(BoostK2=%.2f,GainK3=%.2f) | ToF_Win=%ld..%ld | VatCan=%d..%dmm(Hit=%d/%d->%s)\r\n",
+             targetSpeedMS, r500EntrySpeedMS, r500SpeedMS, r500ExitSpeedMS, r800SpeedMS, r800ExitSpeedMS, endSlowSpeedMS, endCrawlSpeedMS,
+             straightAccelMS2, curveAccelMS2,
              KP_MOTOR_DEFAULT, KI_MOTOR_DEFAULT,
              k2_lyapunov, k3_damping,
              r500K2Boost, r500K3Gain, r500EncOffset,

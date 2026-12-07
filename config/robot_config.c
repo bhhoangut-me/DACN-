@@ -14,11 +14,15 @@ float pulsesPerWheelRev = PULSES_PER_WHEEL_REV;
 float mmPerPulse        = WHEEL_CIRCUM_MM / PULSES_PER_WHEEL_REV;
 
 float targetSpeedMS     = 2.10f;
+float r500EntrySpeedMS  = 0.76f;
 float r500SpeedMS       = 0.85f;
 float r500ExitSpeedMS   = 1.20f;
 float r800SpeedMS       = 0.85f;
 float r800ExitSpeedMS   = 1.30f;
 float endSlowSpeedMS    = 0.50f;
+float endCrawlSpeedMS   = 0.26f;
+float straightAccelMS2  = ACCEL_RAMP_MS2;
+float curveAccelMS2     = CURVE_ACCEL_RAMP_MS2;
 
 float k2_lyapunov       = 0.000075f;
 float k3_damping        = 1.03f;
@@ -47,11 +51,15 @@ void robot_config_init(void)
     mmPerPulse        = WHEEL_CIRCUM_MM / pulsesPerWheelRev;
 
     targetSpeedMS     = 2.10f;
+    r500EntrySpeedMS  = 0.76f;
     r500SpeedMS       = 0.85f;
     r500ExitSpeedMS   = 1.20f;
     r800SpeedMS       = 0.85f;
     r800ExitSpeedMS   = 1.30f;
     endSlowSpeedMS    = 0.50f;
+    endCrawlSpeedMS   = 0.26f;
+    straightAccelMS2  = ACCEL_RAMP_MS2;
+    curveAccelMS2     = CURVE_ACCEL_RAMP_MS2;
 
     k2_lyapunov       = 0.000075f;
     k3_damping        = 1.03f;
