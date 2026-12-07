@@ -1,5 +1,4 @@
 # ROBOT DACN — Robot dò line và tránh vật cản trên ESP32
-<video controls src="test.mp4" title="Title"></video>
 ![ESP-IDF](https://img.shields.io/badge/ESP--IDF-C-E7352C)
 ![MCU](https://img.shields.io/badge/MCU-ESP32-000000)
 ![RTOS](https://img.shields.io/badge/FreeRTOS-dual--core-2E7D32)
@@ -246,13 +245,7 @@ Các giá trị mặc định nằm trong `config/robot_config.h` và `config/ro
 
 > Các mốc encoder của từng phân đoạn (`ENC_*` trong `robot_config.h`) được hiệu chỉnh theo sa bàn thi. Nếu chạy trên sa bàn khác, dùng chế độ **MANUAL** cùng nút **RESET XUNG ENCODER** để đo lại các mốc.
 
-## Nhóm thực hiện
+Demo : 
 
-**Giảng viên hướng dẫn:** PGS. TS. Nguyễn Tấn Tiến
+https://github.com/user-attachments/assets/08d49a2c-6cc1-4833-80c3-70b638b011ce
 
-| Thành viên |
-|---|
-| Đoàn Trần Phương Đông |
-| Đặng Văn Đức |
-| Bùi Huy Hoàng |
-| Đỗ Lê Anh Khoa |
