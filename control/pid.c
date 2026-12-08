@@ -73,10 +73,11 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
     }
 
     // 1. Chọn vận tốc mục tiêu (m/s) theo từng phân đoạn sa bàn (nguyên lý Slow in, Fast out):
-    if (trackStage == 5 || enc_pulses >= ENC_FINAL_SLOWDOWN) {
-        // Đoạn 5 (vùng rà đích): ~25..30cm cuối hạ xuống rà siêu êm <= endCrawlSpeedMS (0.26 m/s)
-        bool in_crawl = (enc_pulses >= ENC_FINAL_CRAWL) ||
-                        (forkAlreadyPassed && ((distanceMm - forkDetectedAtMm) >= FINAL_CRAWL_AFTER_FORK_MM));
+    if (trackStage == 5 || (!forkAlreadyPassed && enc_pulses >= ENC_FINAL_SLOWDOWN)) {
+        // Đoạn 5 (vùng rà đích): ~35..38cm cuối hạ xuống rà siêu êm <= endCrawlSpeedMS (0.26 m/s)
+        bool in_crawl = forkAlreadyPassed
+                        ? ((distanceMm - forkDetectedAtMm) >= FINAL_CRAWL_AFTER_FORK_MM)
+                        : (enc_pulses >= ENC_FINAL_CRAWL);
         activeTargetSpeedMS = in_crawl ? fminf(endSlowSpeedMS, endCrawlSpeedMS) : endSlowSpeedMS;
     } else if (trackStage == 2) {
         // Đoạn 2: Cua phải R500 (hạ nhẹ riêng ~20cm cửa cua xuống <= r500EntrySpeedMS, giữa cua chạy đủ r500SpeedMS)
@@ -84,10 +85,10 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
             // Pha cửa cua (< 10800): Chạy tốc độ cửa cua r500EntrySpeedMS (0.76 m/s, chỉnh trên Web)
             activeTargetSpeedMS = fminf(r500SpeedMS, r500EntrySpeedMS);
         } else if (enc_pulses < ENC_R500_ACCEL_START) {
-            // Pha giữa cung tròn (10800..14800): Chạy đủ tốc độ đặt r500SpeedMS (0.85 m/s, chỉnh tự do trên Web)
+            // Pha giữa cung tròn (10800..15600): Chạy đủ tốc độ đặt r500SpeedMS (0.85 m/s, chỉnh tự do trên Web)
             activeTargetSpeedMS = r500SpeedMS;
         } else {
-            // Pha thoát cua (14800..16450): Tăng tốc dần theo tiến độ & độ ổn định |e2|, |e3|
+            // Pha thoát cua (15600..16450): Tăng tốc dần theo tiến độ & độ ổn định |e2|, |e3|
             float progress  = (float)(enc_pulses - ENC_R500_ACCEL_START)
                             / (float)(ENC_R500_EXIT - ENC_R500_ACCEL_START);
             progress        = clamp_f(progress, 0.0f, 1.0f);
@@ -96,19 +97,29 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
             activeTargetSpeedMS = r500SpeedMS + (v_exit - r500SpeedMS) * progress * stability;
         }
     } else if (trackStage == 3) {
-        // Đoạn 3: Ngã 3 & Cua chữ S R800
+        // Đoạn 3: Ngã 3 & Cua chữ S R800 (định vị theo khoảng cách thực df từ Ngã 3)
+        float df = forkAlreadyPassed
+                   ? (distanceMm - forkDetectedAtMm)
+                   : ((float)(enc_pulses - ENC_FORK_DETECT_NOMINAL) * mmPerPulse);
         if (forkMaskActive) {
-            // Đang trong vùng che mắt chuyển nhánh Ngã 3 (240mm) -> Hạ nhẹ xuống <= 0.72 m/s để kéo sát nhánh không bị văng -25mm
-            activeTargetSpeedMS = fminf(r800SpeedMS, 0.72f);
-        } else if (enc_pulses >= ENC_R800_ACCEL_START) {
-            // Nửa sau chữ S R800 (20500..22800): Tăng tốc dần thoát cua mượt
-            float progress  = (float)(enc_pulses - ENC_R800_ACCEL_START)
-                            / (float)(ENC_R800_END - ENC_R800_ACCEL_START);
-            progress        = clamp_f(progress, 0.0f, 1.0f);
+            // Vùng che mắt chuyển nhánh Ngã 3 (240mm) -> Giữ <= 0.66 m/s kết hợp vào lái tức thì >=35° để đỉnh < 12mm!
+            activeTargetSpeedMS = fminf(r800SpeedMS, 0.66f);
+        } else if ((endSlowSpeedMS > r800SpeedMS) &&
+                   (forkAlreadyPassed ? (df >= 1100.0f) : (enc_pulses >= ENC_R800_ACCEL_START))) {
+            // Chỉ tăng tốc thoát R800 nếu người dùng cài V_cuối > V_R800 trên Web
+            float progress  = forkAlreadyPassed
+                              ? clamp_f((df - 1100.0f) / (R800_END_AFTER_FORK_MM - 1100.0f), 0.0f, 1.0f)
+                              : clamp_f((float)(enc_pulses - ENC_R800_ACCEL_START) / (float)(ENC_R800_END - ENC_R800_ACCEL_START), 0.0f, 1.0f);
             float stability = compute_curve_stability(abs_e2, fabsf(e3_rad));
             float v_exit    = fmaxf(r800ExitSpeedMS, r800SpeedMS);
             activeTargetSpeedMS = r800SpeedMS + (v_exit - r800SpeedMS) * progress * stability;
+        } else if (forkAlreadyPassed && (df >= 1140.0f) && (endSlowSpeedMS < r800SpeedMS)) {
+            // 320mm cuối từ thoát Arc 2 qua cua nhập thẳng Arc 3 (1140..1460mm): giảm dần mượt về V_cuối (0.50 m/s)
+            // -> vào cua nhập thẳng ở ~0.64 m/s thay vì 0.85 m/s, triệt tiêu hoàn toàn văng +22.9mm!
+            float r = clamp_f((df - 1140.0f) / (R800_END_AFTER_FORK_MM - 1140.0f), 0.0f, 1.0f);
+            activeTargetSpeedMS = r800SpeedMS + (endSlowSpeedMS - r800SpeedMS) * r;
         } else {
+            // Giữ ổn định đúng r800SpeedMS suốt cung chữ S R800 (không vọt ga giữa cua khi đoạn cuối chỉ chạy 0.50 m/s!)
             activeTargetSpeedMS = r800SpeedMS;
         }
     } else if (trackStage == 4) {
@@ -121,13 +132,13 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
     }
 
     // 1B. BẢO VỆ CHỐNG TRƯỢT BÁNH TRƯỚC TRONG CUA (AUTOMATIC CURVE-GRIP SPEED TRIM):
-    //     - Khi đang bám tốt (|e2| <= 7mm): KHÔNG giảm tốc, chạy đúng tốc độ đặt.
-    //     - Nếu xe bị văng |e2| > 7mm trong R500/R800: hạ dần tốc độ tối đa -28% (sàn 0.58 m/s)
-    //       -> giảm lực ly tâm mv^2/R gần 50%, giúp lốp trước bám lại ngay thay vì trượt thẳng ra ngoài!
-    if ((trackStage == 2 || trackStage == 3) && (enc_pulses < ENC_FINAL_SLOWDOWN) && (abs_e2 > 7.0f)) {
-        float trim_ratio = 0.28f * clamp_f((abs_e2 - 7.0f) / 13.0f, 0.0f, 1.0f);
+    //     - Khi bám tốt (|e2| <= 6mm): CHẠY ĐỦ 100% TỐC ĐỘ ĐẶT (0.85 m/s), KHÔNG GIẢM TỐC!
+    //     - Chỉ khi xe bị trượt quá 6mm (tối đa -26% tại 13mm, sàn 0.60 m/s): ghìm nhẹ đúng lúc lốp mất bám
+    //       để giữ đỉnh < 13mm rồi tăng tốc lại ngay về 0.85 m/s!
+    if ((trackStage == 2 || trackStage == 3) && (abs_e2 > 6.0f)) {
+        float trim_ratio = 0.26f * clamp_f((abs_e2 - 6.0f) / 7.0f, 0.0f, 1.0f);
         float v_base_cur = (trackStage == 2) ? r500SpeedMS : r800SpeedMS;
-        float v_grip_cap = fmaxf(v_base_cur * (1.0f - trim_ratio), 0.58f);
+        float v_grip_cap = fmaxf(v_base_cur * (1.0f - trim_ratio), 0.60f);
         if (activeTargetSpeedMS > v_grip_cap) {
             activeTargetSpeedMS = v_grip_cap;
         }
@@ -164,24 +175,48 @@ void pid_update_motor_speed(float dt, long enc_pulses, float abs_e2)
 
     int pwm_out = (int)roundf(pwm_ff + pwm_p + motorIntegral);
 
-    // 6. Hãm trớn chủ động tại điểm chuyển tiếp giảm tốc:
-    //    - Đoạn vào R500: giữ chắc cửa cua <= 0.76 m/s (chặn nhịp PI đẩy vọt ngược ngay sát mép cua!)
-    //    - Đoạn 4 & 5 về đích: cắt thẳng PWM = 0 (KHÔNG gọi brake_hard vì trên mạch Opto của xe, brake_hard đẩy ~1.72 m/s!).
+    // 6. Hãm trớn chủ động & chống vọt tích phân PI tại cửa R500, Ngã 3 và đích:
+    //    - Đoạn vào R500: khóa tràn tích phân PI <= 12 & giữ chắc cửa cua <= r500EntrySpeedMS (0.76 m/s)
+    //    - Đoạn Ngã 3: khóa tràn tích phân PI <= 10 & giữ chắc <= 0.66 m/s (triệt vọt giữa chữ Y!)
+    //    - Đoạn 4 & 5 về đích: cắt thẳng PWM = 0 (KHÔNG gọi brake_hard vì trên mạch Opto, brake_hard đẩy ~1.72 m/s!).
     float v_r500_entry = fminf(r500SpeedMS, r500EntrySpeedMS);
-    if ((trackStage == 2) && (!inR500Curve || enc_pulses < 10800L) &&
-        (actualSpeedMS > (v_r500_entry + 0.03f)) && (motorIntegral > 0.0f)) {
-        motorIntegral = 0.0f;
+    if ((trackStage == 2) && (!inR500Curve || enc_pulses < 10800L)) {
+        if ((actualSpeedMS > v_r500_entry) && (motorIntegral > 0.0f)) {
+            motorIntegral = 0.0f;
+        } else if (motorIntegral > 12.0f) {
+            motorIntegral = 12.0f; // Chặn tích phân PI nạp thừa rồi đẩy vọt 0.88 m/s ngay cửa R500!
+        }
+    }
+    if ((trackStage == 3) && forkMaskActive) {
+        if ((actualSpeedMS > activeTargetSpeedMS) && (motorIntegral > 0.0f)) {
+            motorIntegral = 0.0f;
+        } else if (motorIntegral > 10.0f) {
+            motorIntegral = 10.0f; // Chặn tích phân PI đẩy vọt ngược lên 0.75 m/s giữa Ngã 3!
+        }
     }
 
-    bool entering_r500_fast  = (trackStage == 2) && (!inR500Curve || enc_pulses < 10500L) &&
-                               (actualSpeedMS > (v_r500_entry + 0.06f));
-    bool entering_final_fast = (trackStage == 4 || trackStage == 5 || enc_pulses >= ENC_FINAL_SLOWDOWN) &&
+    // Tính lại pwm_out sau khi kẹp motorIntegral để có tác dụng tức thì ngay chu kỳ hiện tại
+    pwm_out = (int)roundf(pwm_ff + pwm_p + motorIntegral);
+
+    // Chỉ cắt trớn mạnh (pwm = 8/10) khi còn vượt tốc LỚN (> +0.14 / +0.12 m/s);
+    // khi đã sát mục tiêu (+0.00..+0.14 m/s) để bộ PI (với motorIntegral <= 0) hạ êm,
+    // triệt tiêu hoàn toàn hiện tượng giật răng cưa vận tốc (0.70<->0.85 ở cửa R500 và 0.55<->0.73 ở Ngã 3)!
+    bool entering_r500_fast  = (trackStage == 2) && (!inR500Curve || enc_pulses < 10600L) &&
+                               (actualSpeedMS > (v_r500_entry + 0.14f));
+    bool entering_fork_fast  = (trackStage == 3) && forkMaskActive &&
+                               (actualSpeedMS > (activeTargetSpeedMS + 0.12f));
+    bool entering_final_fast = (trackStage == 4 || trackStage == 5 ||
+                                (!forkAlreadyPassed && enc_pulses >= ENC_FINAL_SLOWDOWN)) &&
                                (actualSpeedMS > (activeTargetSpeedMS + 0.10f));
 
     if (entering_r500_fast) {
         motorIntegral = 0.0f;
-        // Giảm tốc nhanh & êm hai bậc từ 2.05 về đúng v_r500_entry (0.76 m/s) trước cửa cua R500
-        pwm_out       = (actualSpeedMS > (v_r500_entry + 0.30f)) ? 8 : 20;
+        // Giảm tốc nhanh từ 2.00 về sát v_r500_entry (0.76 m/s) rồi bàn giao êm cho bộ PI
+        pwm_out       = (actualSpeedMS > (v_r500_entry + 0.30f)) ? 8 : 16;
+    } else if (entering_fork_fast) {
+        motorIntegral = 0.0f;
+        // Hãm trớn gọn khi vừa chạm Ngã 3 (> 0.78 m/s) rồi bàn giao êm về 0.66 m/s không bị giật bật lại!
+        pwm_out       = 10;
     } else if (entering_final_fast) {
         motorIntegral = 0.0f;
         pwm_out       = 0; // Ngắt hoàn toàn động cơ (0,0) để giảm tốc cực nhanh về đúng tốc độ rà đích

@@ -52,21 +52,22 @@ extern "C" {
 #define ENC_R500_ENTRY          8700L   // Điểm bắt đầu giảm tốc sớm hơn ~7.5cm chuẩn bị vào cua phải R500 (giữ Peak < 20mm)
 #define ENC_R500_DETECT_NOMINAL 9950L   // Mốc xung danh định khi bộ ước lượng độ cong chốt cua R500 (đồng bộ điểm 1)
 #define ENC_R500_OFFSET_MIN     -400L   // Giới hạn bù âm tối đa nếu đặt xe nhích lên trước (~-10 cm)
-#define ENC_R500_OFFSET_MAX     650L    // Giới hạn bù dương tối đa nếu đặt xe lùi sau / trượt bánh đề pa (~+16 cm)
+#define ENC_R500_OFFSET_MAX     850L    // Giới hạn bù dương tối đa nếu đặt xe lùi sau / trượt bánh đề pa gắt (Acc=4.0 -> ~+750 xung)
 #define ENC_R500_CORE_START     10000L  // Điểm bắt đầu khóa trần nhả lái giữ cung tròn R500
-#define ENC_R500_ACCEL_START    14800L  // Chỉ cho phép tăng tốc gần cửa thoát cua R500 (tránh mất bám bánh trước giữa cua!)
+#define ENC_R500_ACCEL_START    15600L  // Chỉ cho phép tăng tốc ở 850 xung cuối cửa thoát R500 (tránh mất bám bánh trước trượt +18mm!)
 #define ENC_R500_CORE_END       15850L  // Bắt đầu nhả dần bù nền R500 khớp điểm hết cua thực tế (~16100, tránh kéo lệch -24mm!)
 #define ENC_R500_EXIT           16450L  // Nhả hoàn toàn R500 ra đoạn thẳng ngắn để thẳng xe về 0mm trước Ngã 3 (~17200)
-#define ENC_FORK_WIN_START      17000L  // Cửa sổ bắt đầu cho phép nhận diện Ngã 3 (~4270 mm)
-#define ENC_FORK_DETECT_NOMINAL 18000L  // Mốc xung danh định khi chạm Ngã 3 (đồng bộ điểm 2 cho R800 & phanh đích)
+#define ENC_FORK_WIN_START      16600L  // Mở cửa sổ Ngã 3 sau mối ghép bàn (~16100..16500), kết hợp xác nhận 2 khung hình liên tiếp!
+#define ENC_FORK_DETECT_NOMINAL 16900L  // Mốc xung danh định thực đo khi chạm Ngã 3 (~16655..17092 -> đồng bộ điểm 2 chuẩn xác)
 #define ENC_FORK_WIN_END        19600L  // Cửa sổ kết thúc nhận diện Ngã 3 (~4925 mm)
-#define ENC_R800_ACCEL_START    20500L  // Điểm bắt đầu cho phép tăng tốc dần nửa sau cua R800 thoát ra đường thẳng cuối
-#define ENC_R800_END                    22800L  // Điểm kết thúc cua R800 chuyển vào đoạn thẳng đích (~6230 mm)
+#define ENC_R800_ACCEL_START    21300L  // Dự phòng mốc tăng tốc thoát R800 theo enc_sync nếu không qua Ngã 3
+#define ENC_R800_END                    22700L  // Dự phòng kết thúc R800 theo enc_sync (~16900 + 1460mm)
+#define R800_END_AFTER_FORK_MM          1460.0f // Mốc thoát trọn R800 (gồm đoạn nhập thẳng) đo chính xác từ Ngã 3 (không lệ thuộc SyncOff)
 #define ENC_FINAL_SLOWDOWN              24200L  // Dự phòng phanh giảm tốc theo enc_sync nếu không qua Ngã 3
 #define ENC_FINAL_CRAWL                 25000L  // Dự phòng rà đích theo enc_sync
-#define FINAL_SLOWDOWN_AFTER_FORK_MM    1720.0f // Mốc phanh chính xác đo từ Ngã 3 (~35..45cm trước vạch đích thực tế ~2334..2447mm!)
-#define FINAL_CRAWL_AFTER_FORK_MM       1920.0f // 17..28cm cuối trước đích: rà ổn định <=0.42 m/s để dừng đúng vạch
-#define ENC_INSTANT_STOP_ARM            25000L  // Từ mốc này trở đi, hễ 8 mắt toàn trắng là phanh dừng tức khắc (+-5mm)
+#define FINAL_SLOWDOWN_AFTER_FORK_MM    1800.0f // Mốc kích Đoạn 5 & nạp chốt dừng tức khắc (~56cm trước vạch đích thực tế ~2355..2380mm)
+#define FINAL_CRAWL_AFTER_FORK_MM       2000.0f // 35..38cm cuối trước đích: rà ổn định <= endCrawlSpeedMS (0.26 m/s) dừng chết vạch đích
+#define ENC_INSTANT_STOP_ARM            25000L  // Từ mốc này trở đi (hoặc trackStage==5), hễ 8 mắt toàn trắng là phanh dừng tức khắc
 
 // =========================================================================
 // 4. CHUẨN HÓA 8 MẮT TCRT5000 & LỌC TÍN HIỆU
