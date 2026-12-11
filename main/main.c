@@ -5,7 +5,6 @@
 #include "jgb37_motor.h"
 #include "servo.h"
 #include "tctr5000.h"
-#include "vl53l0x.h"
 #include "pid.h"
 #include "lyapunov.h"
 #include "wifi.h"
@@ -18,32 +17,25 @@ static const char *TAG = "ROBOT_MAIN";
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "=========================================================");
-    ESP_LOGI(TAG, "  KHOI DONG HE THONG ROBOT DO LINE & TRANH VAT CAN DACN  ");
-    ESP_LOGI(TAG, "=========================================================");
+    ESP_LOGI(TAG, "=== KHOI DONG ROBOT DO LINE & TRANH VAT CAN DACN ===");
 
-    // 1. Khởi tạo cấu hình thông số robot & chân cắm GPIO an toàn
     robot_config_init();
     pin_config_init();
 
-    // 2. Khởi tạo các ngoại vi cơ cấu chấp hành & cảm biến (Drivers)
     jgb37_motor_init();
     servo_init();
     jgb37_encoder_init();
     tctr5000_init();
 
-    // 3. Khởi tạo các bộ điều khiển (PID & Lyapunov)
-    pid_init();
+    pid_reset();
     lyapunov_init();
 
-    // 4. Khởi tạo giao tiếp Wi-Fi SoftAP & HTTP Web Server Dashboard
     wifi_init_softap();
     web_server_init();
 
-    // 5. Khởi chạy các tác vụ thời gian thực FreeRTOS (Tasks)
-    obstacle_task_init(); // 50Hz  (20ms) trên Core 0 - Đọc VL53L0X & chọn nhánh
-    state_task_init();    // 50Hz  (20ms) trên Core 0 - Quản lý trạng thái & bảo vệ thời gian
-    control_task_init();  // 100Hz (10ms) trên Core 1 - Đọc TCRT5000, Encoder, Lyapunov & Ghi mẫu
+    obstacle_task_init(); // Core 0 - 50Hz ToF VL53L0X
+    state_task_init();    // Core 0 - 50Hz Giám sát & Watchdog
+    control_task_init();  // Core 1 - 100Hz Dò line & Lyapunov
 
-    ESP_LOGI(TAG, "He thong da san sang! Truy cap http://192.168.4.1 de dieu khien.");
+    ESP_LOGI(TAG, "He thong san sang! Mo http://192.168.4.1 de dieu khien.");
 }

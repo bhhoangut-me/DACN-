@@ -8,43 +8,25 @@
 
 static const char *TAG = "SERVO_DRV";
 
-#define SERVO_LEDC_MODE     LEDC_LOW_SPEED_MODE
-#define SERVO_LEDC_TIMER    LEDC_TIMER_1
-#define SERVO_LEDC_CHANNEL  LEDC_CHANNEL_2
-#define SERVO_LEDC_RES      LEDC_TIMER_14_BIT
-#define SERVO_MAX_DUTY      (1U << 14)
+#define SERVO_LEDC_MODE    LEDC_LOW_SPEED_MODE
+#define SERVO_LEDC_TIMER   LEDC_TIMER_1
+#define SERVO_LEDC_CHANNEL LEDC_CHANNEL_2
+#define SERVO_MAX_DUTY     (1U << 14)
 
 float currentServoDeg = SERVO_STRAIGHT_DEG;
 
-static void servo_write_microseconds(int pulse_us)
-{
-    if (pulse_us < 500)  pulse_us = 500;
-    if (pulse_us > 2500) pulse_us = 2500;
-
-    // Chu kỳ T(us) = 1,000,000 / SERVO_PWM_FREQ
-    // duty = (pulse_us / T) * SERVO_MAX_DUTY
-    float duty_f = ((float)pulse_us * (float)SERVO_PWM_FREQ * (float)SERVO_MAX_DUTY) / 1000000.0f;
-    uint32_t duty = (uint32_t)roundf(duty_f);
-    if (duty >= SERVO_MAX_DUTY) {
-        duty = SERVO_MAX_DUTY - 1;
-    }
-
-    ledc_set_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, duty);
-    ledc_update_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL);
-}
-
 void servo_init(void)
 {
-    ledc_timer_config_t servo_timer = {
+    ledc_timer_config_t timer = {
         .speed_mode      = SERVO_LEDC_MODE,
-        .duty_resolution = SERVO_LEDC_RES,
+        .duty_resolution = LEDC_TIMER_14_BIT,
         .timer_num       = SERVO_LEDC_TIMER,
         .freq_hz         = SERVO_PWM_FREQ,
         .clk_cfg         = LEDC_AUTO_CLK
     };
-    ESP_ERROR_CHECK(ledc_timer_config(&servo_timer));
+    ESP_ERROR_CHECK(ledc_timer_config(&timer));
 
-    ledc_channel_config_t servo_ch = {
+    ledc_channel_config_t ch = {
         .gpio_num   = PIN_SERVO,
         .speed_mode = SERVO_LEDC_MODE,
         .channel    = SERVO_LEDC_CHANNEL,
@@ -53,27 +35,21 @@ void servo_init(void)
         .duty       = 0,
         .hpoint     = 0
     };
-    ESP_ERROR_CHECK(ledc_channel_config(&servo_ch));
+    ESP_ERROR_CHECK(ledc_channel_config(&ch));
 
     servo_set_angle_float(SERVO_STRAIGHT_DEG);
-    ESP_LOGI(TAG, "Da khoi tao Digital Servo %dHz tren GPIO %d", SERVO_PWM_FREQ, PIN_SERVO);
+    ESP_LOGI(TAG, "Da khoi tao Servo %dHz tren GPIO %d", SERVO_PWM_FREQ, PIN_SERVO);
 }
 
 void servo_set_angle_float(float degree)
 {
-    float min_deg = SERVO_STRAIGHT_DEG - servoMaxDelta;
-    float max_deg = SERVO_STRAIGHT_DEG + servoMaxDelta;
-
-    if (degree < min_deg) degree = min_deg;
-    if (degree > max_deg) degree = max_deg;
-
+    degree = clamp_f(degree, SERVO_STRAIGHT_DEG - servoMaxDelta, SERVO_STRAIGHT_DEG + servoMaxDelta);
     currentServoDeg = degree;
 
-    int pulse_us = (int)roundf(500.0f + (degree / 180.0f) * 2000.0f);
-    servo_write_microseconds(pulse_us);
-}
+    int pulse_us = clamp_i((int)roundf(500.0f + (degree / 180.0f) * 2000.0f), 500, 2500);
+    uint32_t duty = (uint32_t)roundf(((float)pulse_us * (float)SERVO_PWM_FREQ * (float)SERVO_MAX_DUTY) / 1000000.0f);
+    if (duty >= SERVO_MAX_DUTY) duty = SERVO_MAX_DUTY - 1;
 
-void servo_set_straight(void)
-{
-    servo_set_angle_float(SERVO_STRAIGHT_DEG);
+    ledc_set_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL, duty);
+    ledc_update_duty(SERVO_LEDC_MODE, SERVO_LEDC_CHANNEL);
 }

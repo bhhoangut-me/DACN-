@@ -1,7 +1,7 @@
 {
     "version":            "1.1",
     "project_name":       "RobotDoLine",
-    "project_version":    "1",
+    "project_version":    "5607e7d-dirty",
     "project_path":       "C:/Users/ADMIN/Desktop/DACN",
     "idf_path":           "C:/esp/v5.4",
     "build_dir":          "C:/Users/ADMIN/Desktop/DACN/build",
